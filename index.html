@@ -1,0 +1,2431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AutoPlus - 3D Vehicle Diagnostics, Telemetry & OBD-II Suite</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js via CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- OrbitControls via CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <!-- Google Fonts for authentic Cockpit / Automotive Telemetry typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            mono: ['"JetBrains Mono"', 'monospace'],
+            tech: ['"Chakra Petch"', 'sans-serif'],
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            telemetry: {
+              bg: '#05070d',
+              card: 'rgba(11, 15, 25, 0.88)',
+              border: '#1e293b',
+              accent: '#38bdf8',
+              emerald: '#10b981',
+              crimson: '#ef4444',
+              amber: '#f59e0b',
+            }
+          },
+          animation: {
+            'strobe-fast': 'strobe 0.6s infinite',
+            'pulse-glow': 'pulseGlow 1.2s ease-in-out infinite',
+          },
+          keyframes: {
+            strobe: {
+              '0%, 100%': { opacity: '1' },
+              '50%': { opacity: '0.2' },
+            },
+            pulseGlow: {
+              '0%, 100%': { boxShadow: '0 0 25px rgba(239, 68, 68, 0.8), inset 0 0 15px rgba(239, 68, 68, 0.4)' },
+              '50%': { boxShadow: '0 0 8px rgba(239, 68, 68, 0.3), inset 0 0 5px rgba(239, 68, 68, 0.1)' }
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #080c16;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e293b;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+    .glow-nominal {
+      box-shadow: 0 0 20px rgba(16, 185, 129, 0.25);
+    }
+    .glow-critical {
+      box-shadow: 0 0 30px rgba(239, 68, 68, 0.45);
+    }
+    .scanlines {
+      background: linear-gradient(
+        rgba(18, 16, 16, 0) 50%, 
+        rgba(0, 0, 0, 0.3) 50%
+      ), linear-gradient(
+        90deg,
+        rgba(255, 0, 0, 0.03),
+        rgba(0, 255, 0, 0.01),
+        rgba(0, 0, 255, 0.03)
+      );
+      background-size: 100% 3px, 6px 100%;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="bg-[#05070d] text-slate-100 font-sans h-screen w-screen overflow-hidden select-none">
+
+  <!-- =================================================================== -->
+  <!-- MASTER VIEWPORT CONTAINER: FLEXIBLE RESPONSIVE SPLIT SCREEN        -->
+  <!-- =================================================================== -->
+  <div class="flex flex-col md:flex-row h-screen w-full relative">
+
+    <!-- =============================================================== -->
+    <!-- 1. LEFT SIDE: 3D SIMULATION WORLD                               -->
+    <!-- =============================================================== -->
+    <div class="relative w-full md:w-[54%] h-[46vh] md:h-full bg-[#04060b] overflow-hidden border-b md:border-b-0 md:border-r border-slate-800">
+      
+      <!-- Three.js Canvas Container -->
+      <div id="webgl-container" class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></div>
+      
+      <!-- Scanline Tactical Overlay -->
+      <div class="absolute inset-0 scanlines pointer-events-none"></div>
+
+      <!-- Top Overlay: HUD Navigation, Camera Presets & X-Ray Mode -->
+      <div class="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none z-10">
+        <!-- Live Vehicle Status Badge -->
+        <div class="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-slate-900/90 backdrop-blur-md border border-slate-700/70 shadow-xl pointer-events-auto">
+          <span class="relative flex h-2.5 w-2.5">
+            <span id="sim-status-ping" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span id="sim-status-dot" class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+          </span>
+          <span class="font-tech text-xs tracking-wider text-slate-100 font-semibold uppercase">3D Highway SIM</span>
+          <span class="text-[10px] font-mono text-cyan-400 px-1.5 py-0.2 rounded bg-cyan-950/70 border border-cyan-800/60">AUTOPLUS PROTO-V7</span>
+        </div>
+
+        <!-- Camera Preset Buttons & Transparency HUD -->
+        <div class="flex items-center gap-1.5 p-1 rounded-lg bg-slate-900/90 backdrop-blur-md border border-slate-700/70 shadow-xl pointer-events-auto">
+          <button id="cam-chase" class="px-2.5 py-1 text-[11px] font-tech font-semibold tracking-wider rounded bg-cyan-600/30 text-cyan-300 border border-cyan-500/60 hover:bg-cyan-600/50 transition">CHASE</button>
+          <button id="cam-engine" class="px-2.5 py-1 text-[11px] font-tech font-semibold tracking-wider rounded bg-slate-800/80 text-slate-400 hover:text-slate-200 hover:bg-slate-700/70 transition">ENGINE</button>
+          <button id="cam-brake" class="px-2.5 py-1 text-[11px] font-tech font-semibold tracking-wider rounded bg-slate-800/80 text-slate-400 hover:text-slate-200 hover:bg-slate-700/70 transition">BRAKES</button>
+          <button id="cam-steering" class="px-2.5 py-1 text-[11px] font-tech font-semibold tracking-wider rounded bg-slate-800/80 text-slate-400 hover:text-slate-200 hover:bg-slate-700/70 transition">STEER</button>
+          <div class="w-[1px] h-4 bg-slate-700 mx-0.5"></div>
+          <!-- X-Ray Diagnostics Mode Toggle -->
+          <button id="btn-xray" class="px-2.5 py-1 text-[11px] font-tech font-semibold tracking-wider rounded bg-slate-800 text-slate-300 hover:text-white border border-slate-700 hover:border-slate-500 transition flex items-center gap-1.5" title="Toggle car shell transparency to inspect internal components">
+            <svg class="w-3 h-3 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+            <span>X-RAY</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Bottom Floating Overlay: Velocity, Drive Mode Selector & Navigation Hints -->
+      <div class="absolute bottom-3 left-3 right-3 flex flex-wrap items-end justify-between gap-2 pointer-events-none z-10">
+        <div class="flex items-center gap-2 pointer-events-auto">
+          <!-- Telemetry Velocity & Transmission Widget -->
+          <div class="p-2.5 rounded-xl bg-slate-900/85 backdrop-blur-md border border-slate-800 flex items-center gap-3 shadow-lg">
+            <div class="flex flex-col">
+              <span class="text-[9px] font-mono text-slate-400 uppercase tracking-widest">Ground Velocity</span>
+              <div class="flex items-baseline gap-1">
+                <span id="hud-speed" class="font-tech text-2xl font-bold text-white tracking-tight">108</span>
+                <span class="text-[10px] font-mono text-cyan-400 font-semibold">KM/H</span>
+              </div>
+            </div>
+            <div class="h-8 w-[1px] bg-slate-700/60"></div>
+            <div class="flex flex-col">
+              <span class="text-[9px] font-mono text-slate-400 uppercase tracking-widest">Gear Ratio</span>
+              <span id="hud-gear" class="font-tech text-xl font-bold text-cyan-300">D5</span>
+            </div>
+          </div>
+
+          <!-- Drive Mode Selector Widget -->
+          <div class="p-2 rounded-xl bg-slate-900/85 backdrop-blur-md border border-slate-800 flex items-center gap-1.5 shadow-lg">
+            <span class="text-[9px] font-mono text-slate-400 uppercase tracking-wider px-1">DRIVE MODE</span>
+            <button id="mode-comfort" class="px-2 py-1 text-[10px] font-tech font-bold rounded bg-cyan-600/40 text-cyan-300 border border-cyan-500/60 transition">COMFORT</button>
+            <button id="mode-sport" class="px-2 py-1 text-[10px] font-tech font-bold rounded bg-slate-800 text-slate-400 hover:text-white transition">SPORT</button>
+            <button id="mode-track" class="px-2 py-1 text-[10px] font-tech font-bold rounded bg-slate-800 text-slate-400 hover:text-white transition">TRACK</button>
+            <span id="badge-limp-mode" class="hidden px-2 py-1 text-[10px] font-tech font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/50 animate-pulse">LIMP HOME</span>
+          </div>
+        </div>
+
+        <!-- 3D Viewport Controls Hint -->
+        <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900/80 backdrop-blur-md border border-slate-800 text-[11px] font-mono text-slate-400 shadow-md pointer-events-auto">
+          <svg class="w-3.5 h-3.5 text-cyan-400 animate-spin" style="animation-duration: 10s;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+          <span>Drag to Orbit 360° • Pinch / Scroll to Zoom</span>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- =============================================================== -->
+    <!-- 2. RIGHT SIDE: LIVE ECU DIAGNOSTICS & ANALYTICS DASHBOARD       -->
+    <!-- =============================================================== -->
+    <div class="w-full md:w-[46%] h-[54vh] md:h-full bg-[#080c16] flex flex-col overflow-y-auto border-t md:border-t-0 border-slate-800">
+      
+      <!-- Sticky Dashboard Header Bar -->
+      <div class="sticky top-0 z-20 bg-[#070b14]/95 backdrop-blur-md px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-700 flex items-center justify-center shadow-lg shadow-cyan-500/20 shrink-0">
+            <svg class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"/></svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="font-tech text-sm font-bold tracking-wider text-white">AUTOPLUS ECU DIAGNOSTICS</h1>
+              <span class="text-[9px] font-mono text-cyan-400 border border-cyan-800/80 bg-cyan-950/70 px-1.5 py-0.2 rounded">CAN-FD</span>
+            </div>
+            <p class="text-[10px] font-mono text-slate-400">Powertrain, Brake Hydraulics & EPS Steering Telemetry</p>
+          </div>
+        </div>
+
+        <!-- Audio & Voice Controls Group: Chime Mode, Test, Engine Audio, Voice & Mute -->
+        <div class="flex items-center flex-wrap gap-1.5">
+          <!-- Chime Pattern Selector -->
+          <button id="btn-audio-mode" class="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-cyan-400 hover:border-cyan-500 hover:text-white transition shadow" title="Click to cycle warning chime pattern">
+            <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
+            <span id="audio-mode-label">TRIPLE BEEP (3x)</span>
+          </button>
+
+          <!-- Quick Test Beep Button -->
+          <button id="btn-test-beep" class="flex items-center gap-1 px-2 py-1 rounded bg-cyan-950/60 border border-cyan-700/60 text-[11px] font-mono text-cyan-300 hover:bg-cyan-900/60 hover:text-white transition shadow" title="Click to audition the 3-beep alarm chime">
+            <svg class="w-3 h-3 text-cyan-400" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z"/></svg>
+            <span class="font-semibold">TEST</span>
+          </button>
+
+          <!-- Voice Annunciator Toggle -->
+          <button id="btn-voice-toggle" class="flex items-center gap-1 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-300 hover:border-cyan-500 hover:text-white transition shadow" title="Toggle Cockpit Synthesized Voice Announcements">
+            <span id="voice-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span id="voice-label">VOICE: ON</span>
+          </button>
+
+          <!-- Engine Sound Drone Toggle -->
+          <button id="btn-engine-sound" class="flex items-center gap-1 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-300 hover:border-cyan-500 hover:text-white transition shadow" title="Toggle Web Audio Engine Sound Synthesis">
+            <span id="engine-sound-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span id="engine-sound-label">ENGINE SND: ON</span>
+          </button>
+
+          <!-- Web Audio Warning System Toggle -->
+          <button id="btn-audio-toggle" class="flex items-center gap-1.5 px-2 py-1 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono text-slate-200 hover:border-cyan-500 hover:text-white transition shadow group" title="Toggle Cockpit Audio Warning Chime">
+            <span id="audio-icon-wrap" class="text-cyan-400">
+              <svg id="audio-icon-on" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
+              <svg id="audio-icon-off" class="w-3.5 h-3.5 hidden text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>
+            </span>
+            <span id="audio-label" class="font-semibold">ARMED</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Scrollable Dashboard Content -->
+      <div class="p-4 space-y-4 flex-1">
+
+        <!-- =============================================================== -->
+        <!-- A. AI ANALYTICS STATUS PANEL (NORMAL vs ANOMALY DETECTED)       -->
+        <!-- =============================================================== -->
+        <div id="ai-status-panel" class="relative overflow-hidden rounded-xl border p-4 bg-slate-900/70 backdrop-blur-md transition-all duration-300 border-emerald-500/50 glow-nominal">
+          <!-- Background radial glow -->
+          <div id="ai-status-bg-pulse" class="absolute -right-10 -top-10 w-32 h-32 rounded-full bg-emerald-500/15 blur-2xl pointer-events-none transition-colors duration-500"></div>
+
+          <div class="flex items-start justify-between relative z-10">
+            <div class="flex items-start gap-3">
+              <div id="ai-status-icon-box" class="w-10 h-10 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0 transition-colors duration-300 shadow-md">
+                <!-- Checkmark / Nominal SVG -->
+                <svg id="ai-icon-nominal" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                <!-- Warning / Alert SVG -->
+                <svg id="ai-icon-alert" class="w-5 h-5 hidden animate-bounce text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+              </div>
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-[10px] font-mono tracking-widest text-slate-400 uppercase">AI Analytics Status Panel</span>
+                  <span id="ai-badge" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">NORMAL</span>
+                </div>
+                <!-- Banner: Normal state vs Flashing Red CRITICAL FAULT DETECTED banner -->
+                <h2 id="ai-headline" class="font-tech text-lg font-bold text-white tracking-wide mt-0.5">
+                  SYSTEM NOMINAL
+                </h2>
+                <p id="ai-description" class="text-xs text-slate-300 mt-1 font-mono leading-relaxed">
+                  All active telemetry loops operate inside nominal bounds. Engine cooling, hydraulic line integrity, and electric steering assist verified.
+                </p>
+              </div>
+            </div>
+
+            <!-- Health Index Gauge -->
+            <div class="text-right shrink-0">
+              <div class="text-[10px] font-mono text-slate-400 uppercase">Health Score</div>
+              <div id="ai-health-score" class="font-tech text-2xl font-bold text-emerald-400">99.8%</div>
+            </div>
+          </div>
+
+          <!-- Dynamic Subsystem Issue Breakdown (Displayed when faults exist) -->
+          <div id="ai-fault-list" class="hidden mt-3 pt-3 border-t border-red-800/40 space-y-1.5 text-xs font-mono">
+            <!-- Dynamically populated -->
+          </div>
+        </div>
+
+
+        <!-- =============================================================== -->
+        <!-- B. FAULT INJECTION MATRIX (INTERACTIVE TOGGLES)                 -->
+        <!-- =============================================================== -->
+        <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-4 backdrop-blur-md">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+              <h3 class="font-tech text-xs tracking-wider uppercase font-bold text-slate-200">Fault Injection Matrix</h3>
+            </div>
+            <button id="btn-reset-faults" class="text-[10px] font-mono text-slate-400 hover:text-cyan-400 transition hover:underline">
+              RESTORE ALL NOMINAL
+            </button>
+          </div>
+
+          <!-- The 3 Interactive Toggle Buttons -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <!-- 1. Simulate Engine Overheat -->
+            <button id="toggle-engine-fault" class="group relative flex flex-col p-3 rounded-lg border border-slate-700/80 bg-slate-800/50 hover:bg-slate-800 hover:border-slate-600 transition text-left cursor-pointer shadow">
+              <div class="flex items-center justify-between w-full mb-1">
+                <span class="text-[10px] font-mono text-slate-400 group-hover:text-slate-300">ECU 0x1A</span>
+                <span class="fault-badge-engine text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-700/80 text-slate-300">NORMAL</span>
+              </div>
+              <span class="font-tech text-xs font-bold text-slate-100 group-hover:text-white">Simulate Engine Overheat</span>
+              <span class="text-[10px] text-slate-400 mt-1 leading-tight">Spikes coolant temperature, vents 3D steam & triggers limp mode</span>
+              <div class="mt-2.5 w-full h-1 bg-slate-700 rounded-full overflow-hidden">
+                <div class="engine-active-indicator w-0 h-full bg-red-500 transition-all duration-300"></div>
+              </div>
+            </button>
+
+            <!-- 2. Simulate Brake Hydraulic Leak -->
+            <button id="toggle-brake-fault" class="group relative flex flex-col p-3 rounded-lg border border-slate-700/80 bg-slate-800/50 hover:bg-slate-800 hover:border-slate-600 transition text-left cursor-pointer shadow">
+              <div class="flex items-center justify-between w-full mb-1">
+                <span class="text-[10px] font-mono text-slate-400 group-hover:text-slate-300">ECU 0x2B</span>
+                <span class="fault-badge-brake text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-700/80 text-slate-300">NORMAL</span>
+              </div>
+              <span class="font-tech text-xs font-bold text-slate-100 group-hover:text-white">Simulate Brake Hydraulic Leak</span>
+              <span class="text-[10px] text-slate-400 mt-1 leading-tight">Collapses line pressure, sprays mist & causes rotor overheat</span>
+              <div class="mt-2.5 w-full h-1 bg-slate-700 rounded-full overflow-hidden">
+                <div class="brake-active-indicator w-0 h-full bg-red-500 transition-all duration-300"></div>
+              </div>
+            </button>
+
+            <!-- 3. Simulate Steering Assist Failure -->
+            <button id="toggle-steering-fault" class="group relative flex flex-col p-3 rounded-lg border border-slate-700/80 bg-slate-800/50 hover:bg-slate-800 hover:border-slate-600 transition text-left cursor-pointer shadow">
+              <div class="flex items-center justify-between w-full mb-1">
+                <span class="text-[10px] font-mono text-slate-400 group-hover:text-slate-300">ECU 0x3C</span>
+                <span class="fault-badge-steering text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-700/80 text-slate-300">NORMAL</span>
+              </div>
+              <span class="font-tech text-xs font-bold text-slate-100 group-hover:text-white">Simulate Steering Assist Failure</span>
+              <span class="text-[10px] text-slate-400 mt-1 leading-tight">Disables EPS motor & locks rack to manual resistance</span>
+              <div class="mt-2.5 w-full h-1 bg-slate-700 rounded-full overflow-hidden">
+                <div class="steering-active-indicator w-0 h-full bg-red-500 transition-all duration-300"></div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+
+        <!-- =============================================================== -->
+        <!-- C. REAL-TIME DIGITAL GAUGES & TELEMETRY BARS                    -->
+        <!-- =============================================================== -->
+        <div class="space-y-4">
+          
+          <!-- 1. ENGINE ECU -->
+          <div class="rounded-xl border border-slate-800/90 bg-slate-900/70 p-4 backdrop-blur-md shadow">
+            <div class="flex items-center justify-between mb-3 border-b border-slate-800 pb-2">
+              <div class="flex items-center gap-2">
+                <div class="w-2 h-2 rounded-full bg-cyan-400"></div>
+                <h4 class="font-tech text-xs font-bold text-cyan-300 tracking-wider uppercase">Engine ECU (Powertrain Telemetry)</h4>
+              </div>
+              <span id="engine-status-tag" class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">ONLINE • REGULATED</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <!-- Metric 1: RPM (2000-3000 normal) -->
+              <div class="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>ENGINE SPEED</span>
+                  <span class="text-cyan-400 font-semibold">RPM</span>
+                </div>
+                <div class="my-2 flex items-baseline gap-1">
+                  <span id="gauge-rpm-val" class="font-tech text-2xl font-bold text-white tracking-tight">2450</span>
+                  <span class="text-[10px] font-mono text-slate-500">/ 7000</span>
+                </div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div id="gauge-rpm-bar" class="h-full bg-gradient-to-r from-cyan-500 to-blue-500 transition-all duration-150" style="width: 35%;"></div>
+                </div>
+                <div class="mt-1 flex justify-between text-[9px] font-mono text-slate-500">
+                  <span>IDLE 800</span>
+                  <span>NORMAL: 2000-3000</span>
+                </div>
+              </div>
+
+              <!-- Metric 2: Coolant Temperature (85°C-95°C normal) -->
+              <div class="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>COOLANT TEMP</span>
+                  <span class="text-emerald-400 font-semibold">°C</span>
+                </div>
+                <div class="my-2 flex items-baseline gap-1">
+                  <span id="gauge-temp-val" class="font-tech text-2xl font-bold text-white tracking-tight">89.4</span>
+                  <span class="text-[10px] font-mono text-slate-500">CELSIUS</span>
+                </div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div id="gauge-temp-bar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 60%;"></div>
+                </div>
+                <div class="mt-1 flex justify-between text-[9px] font-mono text-slate-500">
+                  <span>NORMAL: 85°C-95°C</span>
+                  <span class="text-red-400">MAX: 120°</span>
+                </div>
+              </div>
+
+              <!-- Metric 3: Fuel Flow -->
+              <div class="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>FUEL FLOW</span>
+                  <span class="text-amber-400 font-semibold">L / H</span>
+                </div>
+                <div class="my-2 flex items-baseline gap-1">
+                  <span id="gauge-fuel-val" class="font-tech text-2xl font-bold text-white tracking-tight">7.4</span>
+                  <span class="text-[10px] font-mono text-slate-500">LITRES/HR</span>
+                </div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div id="gauge-fuel-bar" class="h-full bg-amber-500 transition-all duration-150" style="width: 44%;"></div>
+                </div>
+                <div class="mt-1 flex justify-between text-[9px] font-mono text-slate-500">
+                  <span>DIRECT INJECTION</span>
+                  <span>AFR 14.7:1</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. BRAKING ECU -->
+          <div class="rounded-xl border border-slate-800/90 bg-slate-900/70 p-4 backdrop-blur-md shadow">
+            <div class="flex items-center justify-between mb-3 border-b border-slate-800 pb-2">
+              <div class="flex items-center gap-2">
+                <div class="w-2 h-2 rounded-full bg-indigo-400"></div>
+                <h4 class="font-tech text-xs font-bold text-indigo-300 tracking-wider uppercase">Braking ECU (Hydraulics & Friction)</h4>
+              </div>
+              <span id="brake-status-tag" class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">ABS: ARMED • PRESSURE NOMINAL</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <!-- Metric 1: Brake Line Pressure (psi) -->
+              <div class="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>BRAKE LINE PRESSURE</span>
+                  <span class="text-indigo-400 font-semibold">PSI</span>
+                </div>
+                <div class="my-2 flex items-baseline justify-between">
+                  <div class="flex items-baseline gap-1">
+                    <span id="gauge-brake-press-val" class="font-tech text-2xl font-bold text-white tracking-tight">86.2</span>
+                    <span class="text-[10px] font-mono text-slate-500">LINE PSI</span>
+                  </div>
+                  <!-- Momentary Brake Pedal Test Button -->
+                  <button id="btn-pedal-press" class="px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-950/70 border border-indigo-700/60 text-indigo-300 hover:bg-indigo-900 transition" title="Press to test manual brake pedal application">
+                    TAP BRAKE
+                  </button>
+                </div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div id="gauge-brake-press-bar" class="h-full bg-indigo-500 transition-all duration-200" style="width: 72%;"></div>
+                </div>
+                <div class="mt-1 flex justify-between text-[9px] font-mono text-slate-500">
+                  <span>CIRCUIT A/B DUAL-LOOP</span>
+                  <span>NORMAL: 75-100 PSI</span>
+                </div>
+              </div>
+
+              <!-- Metric 2: Brake Status (On / Off) -->
+              <div class="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>BRAKE STATUS</span>
+                  <span class="text-cyan-400 font-semibold">4-WHEEL CALIPERS</span>
+                </div>
+                <div class="my-2 flex items-center justify-between">
+                  <span id="brake-status-label" class="font-tech text-base font-bold text-slate-300">OFF (STANDBY)</span>
+                  <div class="flex gap-1.5">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 brake-corner-dot" title="Front-Left"></span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 brake-corner-dot" title="Front-Right"></span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 brake-corner-dot" title="Rear-Left"></span>
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 brake-corner-dot" title="Rear-Right"></span>
+                  </div>
+                </div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div id="brake-status-bar" class="h-full bg-slate-600 transition-all duration-200" style="width: 25%;"></div>
+                </div>
+                <div class="mt-1 flex justify-between text-[9px] font-mono text-slate-500">
+                  <span>PAD WEAR: 92%</span>
+                  <span>EBD DISTRIBUTION: OK</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. STEERING ECU -->
+          <div class="rounded-xl border border-slate-800/90 bg-slate-900/70 p-4 backdrop-blur-md shadow">
+            <div class="flex items-center justify-between mb-3 border-b border-slate-800 pb-2">
+              <div class="flex items-center gap-2">
+                <div class="w-2 h-2 rounded-full bg-sky-400"></div>
+                <h4 class="font-tech text-xs font-bold text-sky-300 tracking-wider uppercase">Steering ECU (Electric Power Steering)</h4>
+              </div>
+              <span id="steering-status-tag" class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">EPS ASSIST: ACTIVE</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <!-- Metric 1: Steering Angle (degrees) -->
+              <div class="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>STEERING RACK ANGLE</span>
+                  <span class="text-sky-400 font-semibold">DEGREES</span>
+                </div>
+                <div class="my-2 flex items-baseline gap-1">
+                  <span id="gauge-steer-angle-val" class="font-tech text-2xl font-bold text-white tracking-tight">+0.3°</span>
+                  <span class="text-[10px] font-mono text-slate-500">MICRO-TRACKING</span>
+                </div>
+                <!-- Bipolar centered progress indicator -->
+                <div class="relative w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div class="absolute left-1/2 top-0 bottom-0 w-0.5 bg-slate-600"></div>
+                  <div id="gauge-steer-angle-bar" class="h-full bg-sky-400 transition-all duration-100 absolute left-1/2" style="width: 2%;"></div>
+                </div>
+                <div class="mt-1 flex justify-between text-[9px] font-mono text-slate-500">
+                  <span>-35° (L)</span>
+                  <span>CENTER (0°)</span>
+                  <span>+35° (R)</span>
+                </div>
+              </div>
+
+              <!-- Metric 2: Column Torque (Nm) -->
+              <div class="p-3 rounded-lg bg-slate-950/70 border border-slate-800 flex flex-col justify-between">
+                <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>COLUMN TORQUE</span>
+                  <span class="text-cyan-400 font-semibold">Nm</span>
+                </div>
+                <div class="my-2 flex items-baseline gap-1">
+                  <span id="gauge-steer-torque-val" class="font-tech text-2xl font-bold text-white tracking-tight">2.6</span>
+                  <span class="text-[10px] font-mono text-slate-500">NEWTON-METRES</span>
+                </div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div id="gauge-steer-torque-bar" class="h-full bg-sky-500 transition-all duration-150" style="width: 44%;"></div>
+                </div>
+                <div class="mt-1 flex justify-between text-[9px] font-mono text-slate-500">
+                  <span>NORMAL: 2.0 - 3.5 Nm</span>
+                  <span>ASSIST MOTOR: ENGAGED</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- D. REAL-TIME TELEMETRY WAVEFORM OSCILLOSCOPE (IMPROVEMENT 1)    -->
+        <!-- =============================================================== -->
+        <div class="rounded-xl border border-slate-800/90 bg-slate-900/70 p-4 backdrop-blur-md shadow">
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+              <h4 class="font-tech text-xs font-bold text-slate-200 tracking-wider uppercase">Live Telemetry Oscilloscope (10s Waveform)</h4>
+            </div>
+            <!-- Legend Tags -->
+            <div class="flex items-center gap-3 text-[10px] font-mono">
+              <span class="flex items-center gap-1 text-emerald-400"><span class="w-2 h-2 rounded-full bg-emerald-400"></span> Coolant (°C)</span>
+              <span class="flex items-center gap-1 text-cyan-400"><span class="w-2 h-2 rounded-full bg-cyan-400"></span> RPM (x100)</span>
+              <span class="flex items-center gap-1 text-indigo-400"><span class="w-2 h-2 rounded-full bg-indigo-400"></span> Brake (PSI)</span>
+            </div>
+          </div>
+          <div class="relative w-full h-32 rounded-lg bg-slate-950/80 border border-slate-800 overflow-hidden">
+            <canvas id="telemetry-chart" class="w-full h-full block"></canvas>
+            <div class="absolute bottom-1 right-2 text-[9px] font-mono text-slate-500">RATE: 100ms • BUFFER: 100 SAMPLES</div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- E. OBD-II CAN-FD DIAGNOSTIC SCANNER & DTC CODES (IMPROVEMENT 3) -->
+        <!-- =============================================================== -->
+        <div class="rounded-xl border border-slate-800/90 bg-slate-900/70 p-4 backdrop-blur-md shadow">
+          <div class="flex items-center justify-between mb-3 border-b border-slate-800 pb-2">
+            <div class="flex items-center gap-2">
+              <span id="mil-indicator-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+              <h4 class="font-tech text-xs font-bold text-slate-200 tracking-wider uppercase">OBD-II CAN-FD Diagnostics & Trouble Codes</h4>
+            </div>
+            <div class="flex items-center gap-2">
+              <span id="mil-status-badge" class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold">MIL LAMP: OFF</span>
+              <button id="btn-clear-dtcs" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition">CLEAR DTCS</button>
+            </div>
+          </div>
+
+          <!-- Dynamic Active DTC Code Cards -->
+          <div id="dtc-container" class="space-y-2">
+            <div id="dtc-empty" class="p-3 rounded-lg bg-slate-950/60 border border-slate-800/80 text-center font-mono text-xs text-slate-400">
+              <span class="text-emerald-400 font-semibold">✓ NO DIAGNOSTIC TROUBLE CODES PRESENT</span>
+              <p class="text-[10px] text-slate-500 mt-0.5">MIL Lamp dormant. All powertrain, braking and chassis modules confirm clean drive cycles.</p>
+            </div>
+            <!-- Fault DTC Cards will be injected here dynamically -->
+            <div id="dtc-list" class="space-y-2 hidden"></div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- F. LIVE CAN-BUS STREAMING TELEMETRY LOG                         -->
+        <!-- =============================================================== -->
+        <div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 font-mono text-[11px] shadow-inner">
+          <div class="flex items-center justify-between text-slate-400 border-b border-slate-800/80 pb-1.5 mb-2">
+            <span class="flex items-center gap-1.5 text-xs text-slate-300 font-semibold font-tech tracking-wider">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+              HIGHWAY CAN-FD REAL-TIME TELEMETRY STREAM
+            </span>
+            <span class="text-[10px] text-slate-500 font-mono">500 KBPS • 0.00% LOSS</span>
+          </div>
+          <div id="telemetry-log-stream" class="h-20 overflow-y-auto space-y-1 text-slate-400 text-[10px] select-text">
+            <div><span class="text-cyan-500">[00:00:01]</span> CAN_INIT: Bus synced. Engine, Brake, Steering ECUs responding OK.</div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </div>
+
+
+  <!-- =================================================================== -->
+  <!-- APPLICATION CORE: THREE.JS 3D SCENE + AUDIO ENGINE + TELEMETRY      -->
+  <!-- =================================================================== -->
+  <script>
+    /* ===================================================================
+       1. GLOBAL STATE & TELEMETRY MODEL
+       =================================================================== */
+    const State = {
+      // Fault Injection Flags
+      faults: {
+        engineOverheat: false,
+        brakeLeak: false,
+        steeringFailure: false
+      },
+      // Real-time continuous telemetry readings
+      telemetry: {
+        rpm: 2420,
+        coolantTemp: 89.2,
+        fuelFlow: 7.3,
+        brakePressure: 86.0,
+        brakePedalActive: false,
+        steeringAngle: 0.2,
+        columnTorque: 2.6,
+        vehicleSpeed: 108.0,
+      },
+      // Driving Modes: 'comfort' (108 km/h), 'sport' (145 km/h), 'track' (185 km/h), 'limp' (45 km/h)
+      driveMode: 'comfort',
+      baseSpeed: 108.0,
+      isLimpActive: false,
+
+      // Audio & Speech Configurations
+      audioEnabled: true,
+      audioPattern: 'triple', // 'triple' (Beep-Beep-Beep), 'crescendo' (Tri-Tone 3x), 'dual' (Beep-Beep 2x)
+      voiceEnabled: true,
+      engineSoundEnabled: true,
+
+      // 3D Controls
+      xrayEnabled: false,
+      currentCameraPreset: 'chase'
+    };
+
+    /* ===================================================================
+       2. WEB AUDIO API & SYNTHESIZED VOICE ENGINE
+       =================================================================== */
+    class CockpitAudioSystem {
+      constructor() {
+        this.ctx = null;
+        this.alarmInterval = null;
+        this.isAlarmPlaying = false;
+        this.initialized = false;
+        this.activeVoices = [];
+
+        // Engine drone synthesis nodes
+        this.engineOsc1 = null;
+        this.engineOsc2 = null;
+        this.engineGain = null;
+        this.engineFilter = null;
+      }
+
+      init() {
+        if (this.initialized) return;
+        try {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (AudioContextClass) {
+            this.ctx = new AudioContextClass();
+            this.initEngineAudio();
+            this.initialized = true;
+            console.log("[Audio Engine] Web Audio Context armed successfully.");
+          }
+        } catch (e) {
+          console.warn("[Audio Engine] Could not initialize Web Audio Context", e);
+        }
+      }
+
+      resume() {
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+
+      // Procedural Web Audio Engine Sound Generator (Engine Drone)
+      initEngineAudio() {
+        if (!this.ctx) return;
+        try {
+          // Low-frequency harmonic oscillator 1 (Fundamental combustion pitch)
+          this.engineOsc1 = this.ctx.createOscillator();
+          this.engineOsc1.type = 'sawtooth';
+          this.engineOsc1.frequency.setValueAtTime(45, this.ctx.currentTime);
+
+          // Sub-harmonic oscillator 2 (Deep rumble body)
+          this.engineOsc2 = this.ctx.createOscillator();
+          this.engineOsc2.type = 'triangle';
+          this.engineOsc2.frequency.setValueAtTime(22.5, this.ctx.currentTime);
+
+          // Lowpass filter to muffle harsh harmonics like an exhaust muffler
+          this.engineFilter = this.ctx.createBiquadFilter();
+          this.engineFilter.type = 'lowpass';
+          this.engineFilter.frequency.setValueAtTime(260, this.ctx.currentTime);
+
+          // Engine Master Gain
+          this.engineGain = this.ctx.createGain();
+          this.engineGain.gain.setValueAtTime(State.engineSoundEnabled ? 0.05 : 0.0, this.ctx.currentTime);
+
+          this.engineOsc1.connect(this.engineFilter);
+          this.engineOsc2.connect(this.engineFilter);
+          this.engineFilter.connect(this.engineGain);
+          this.engineGain.connect(this.ctx.destination);
+
+          this.engineOsc1.start();
+          this.engineOsc2.start();
+        } catch (e) {
+          console.warn("[Audio Engine] Engine sound generator initialization failed:", e);
+        }
+      }
+
+      updateEngineAudio(rpm, isOverheat) {
+        if (!this.ctx || !this.engineOsc1 || !this.engineGain) return;
+        try {
+          const now = this.ctx.currentTime;
+          // Target frequency scaled from engine RPM (2000-7000 RPM -> ~40Hz to ~140Hz)
+          let targetFreq = 38 + (rpm / 7000) * 115;
+          if (isOverheat) {
+            // Add erratic frequency jitter/stutter simulating cylinder misfire
+            targetFreq += (Math.random() - 0.5) * 18;
+          }
+          this.engineOsc1.frequency.setTargetAtTime(targetFreq, now, 0.05);
+          this.engineOsc2.frequency.setTargetAtTime(targetFreq * 0.5, now, 0.05);
+
+          // Dynamic volume based on state
+          const targetVol = State.engineSoundEnabled ? 0.045 : 0.0;
+          this.engineGain.gain.setTargetAtTime(targetVol, now, 0.1);
+        } catch (e) {}
+      }
+
+      // Voice Annunciator (Browser Web Speech API)
+      speak(text) {
+        if (!State.voiceEnabled || !('speechSynthesis' in window)) return;
+        try {
+          window.speechSynthesis.cancel(); // Cancel any prior speech
+          const utterance = new SpeechSynthesisUtterance(text);
+          utterance.rate = 1.05;
+          utterance.pitch = 1.0;
+          utterance.volume = 0.95;
+          window.speechSynthesis.speak(utterance);
+        } catch (e) {}
+      }
+
+      // Short subtle button click feedback
+      playClick(freq = 600) {
+        if (!State.audioEnabled || !this.ctx) return;
+        this.resume();
+        try {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+          gain.gain.setValueAtTime(0.08, this.ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + 0.04);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start();
+          osc.stop(this.ctx.currentTime + 0.04);
+        } catch (e) {}
+      }
+
+      // Repetitive clear warning chime sequence ("Beep-Beep-Beep" triple chime or custom pattern)
+      playWarningPulse() {
+        if (!State.audioEnabled || !this.ctx) return;
+        this.resume();
+
+        try {
+          const now = this.ctx.currentTime;
+          const pattern = State.audioPattern || 'triple';
+          
+          let freqs = [440, 440, 440];
+          let count = 3;
+          let spacing = 0.14;
+          let duration = 0.095;
+
+          if (pattern === 'dual') {
+            freqs = [440, 440];
+            count = 2;
+          } else if (pattern === 'crescendo') {
+            freqs = [440, 554.37, 659.25]; // Ascending Tri-tone (A4, C#5, E5)
+            count = 3;
+          } else { // Default 'triple': 3 clear consecutive beeps ("Beep-Beep-Beep")
+            freqs = [440, 440, 440];
+            count = 3;
+          }
+
+          const voices = [];
+          for (let i = 0; i < count; i++) {
+            const startTime = now + (i * spacing);
+            const stopTime = startTime + duration;
+
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(freqs[i % freqs.length], startTime);
+
+            gain.gain.setValueAtTime(0.12, startTime);
+            gain.gain.exponentialRampToValueAtTime(0.0001, stopTime);
+
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(startTime);
+            osc.stop(stopTime + 0.01);
+
+            voices.push({ osc, gain });
+            this.activeVoices.push({ osc, gain });
+          }
+
+          // Clean up finished voice references
+          setTimeout(() => {
+            this.activeVoices = this.activeVoices.filter(v => !voices.includes(v));
+          }, (count * spacing + 0.3) * 1000);
+
+        } catch (e) {
+          console.error("[Audio Engine] Error during warning beep:", e);
+        }
+      }
+
+      startAlarm() {
+        if (this.isAlarmPlaying) return;
+        this.isAlarmPlaying = true;
+        this.playWarningPulse();
+
+        // Repetitive pulsing cycle (600ms allows 3 beeps + comfortable gap between bursts)
+        this.alarmInterval = setInterval(() => {
+          if (this.isAlarmPlaying && State.audioEnabled) {
+            this.playWarningPulse();
+          }
+        }, 600);
+      }
+
+      stopAlarm() {
+        if (!this.isAlarmPlaying) return;
+        this.isAlarmPlaying = false;
+        if (this.alarmInterval) {
+          clearInterval(this.alarmInterval);
+          this.alarmInterval = null;
+        }
+
+        // Instantly silence any in-flight alert oscillators
+        if (this.ctx) {
+          this.activeVoices.forEach(({ osc, gain }) => {
+            try {
+              gain.gain.cancelScheduledValues(this.ctx.currentTime);
+              gain.gain.setValueAtTime(0, this.ctx.currentTime);
+              osc.stop();
+              osc.disconnect();
+            } catch (e) {}
+          });
+          this.activeVoices = [];
+        }
+      }
+    }
+
+    const audioSystem = new CockpitAudioSystem();
+    // Arm Web Audio on first user interaction
+    window.addEventListener('click', () => {
+      audioSystem.init();
+      audioSystem.resume();
+    }, { once: true });
+
+
+    /* ===================================================================
+       3. THREE.JS 3D SIMULATION SCENE & ENVIRONMENT SETUP
+       =================================================================== */
+    const container = document.getElementById('webgl-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050811);
+    scene.fog = new THREE.FogExp2(0x050811, 0.016);
+
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
+    camera.position.set(-8.5, 4.8, 11.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
+
+    // OrbitControls
+    let controls = null;
+    if (THREE.OrbitControls) {
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.maxPolarAngle = Math.PI / 2 - 0.02; // Prevent going underneath the road
+      controls.minDistance = 2.5;
+      controls.maxDistance = 35;
+      controls.target.set(0, 0.8, 0);
+    }
+
+    // Responsive Canvas Resize
+    window.addEventListener('resize', () => {
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    /* --- LIGHTING --- */
+    const ambientLight = new THREE.AmbientLight(0x223555, 1.4);
+    scene.add(ambientLight);
+
+    const sunLight = new THREE.DirectionalLight(0xddeeff, 2.2);
+    sunLight.position.set(20, 35, 20);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+    sunLight.shadow.bias = -0.001;
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = 80;
+    sunLight.shadow.camera.left = -15;
+    sunLight.shadow.camera.right = 15;
+    sunLight.shadow.camera.top = 15;
+    sunLight.shadow.camera.bottom = -15;
+    scene.add(sunLight);
+
+    const cyberRimLight = new THREE.DirectionalLight(0x38bdf8, 1.0);
+    cyberRimLight.position.set(-20, 10, -30);
+    scene.add(cyberRimLight);
+
+    /* --- PROCEDURAL HIGHWAY WITH SCROLLING TEXTURE --- */
+    function createHighwayTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+
+      // Dark asphalt base
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Noise grain
+      for (let i = 0; i < 6000; i++) {
+        const x = Math.random() * 512;
+        const y = Math.random() * 512;
+        const col = Math.random() > 0.5 ? 255 : 0;
+        ctx.fillStyle = `rgba(${col},${col},${col},0.035)`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+
+      // Outer Safety Yellow Solid Lines
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(36, 0, 10, 512);
+      ctx.fillRect(512 - 46, 0, 10, 512);
+
+      // Center White Dashed Highway Markings
+      ctx.fillStyle = '#f8fafc';
+      const dashH = 75;
+      const gapH = 55;
+      for (let y = 10; y < 512; y += dashH + gapH) {
+        ctx.fillRect(256 - 5, y, 10, dashH);
+        ctx.fillRect(146 - 4, y, 8, dashH);
+        ctx.fillRect(366 - 4, y, 8, dashH);
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, 16);
+      return tex;
+    }
+
+    const roadTex = createHighwayTexture();
+    const roadMat = new THREE.MeshStandardMaterial({
+      map: roadTex,
+      roughness: 0.5,
+      metalness: 0.2,
+    });
+
+    const roadLength = 320;
+    const roadGeo = new THREE.PlaneGeometry(16, roadLength);
+    const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+    roadMesh.rotation.x = -Math.PI / 2;
+    roadMesh.position.set(0, 0, 0);
+    roadMesh.receiveShadow = true;
+    scene.add(roadMesh);
+
+    // Highway Street Light Poles that scroll backward
+    const lightPoles = [];
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 });
+    const lampGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+    for (let z = -140; z <= 140; z += 35) {
+      // Left side pole
+      const poleL = new THREE.Group();
+      const mastL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 6.5, 8), poleMat);
+      mastL.position.y = 3.25;
+      poleL.add(mastL);
+
+      const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.6, 8), poleMat);
+      armL.rotation.z = Math.PI / 3.2;
+      armL.position.set(1.1, 6.2, 0);
+      poleL.add(armL);
+
+      const headL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.15, 0.7), lampGlowMat);
+      headL.position.set(2.1, 6.2, 0);
+      poleL.add(headL);
+
+      poleL.position.set(-9.2, 0, z);
+      scene.add(poleL);
+      lightPoles.push(poleL);
+
+      // Right side pole
+      const poleR = poleL.clone();
+      poleR.rotation.y = Math.PI;
+      poleR.position.set(9.2, 0, z);
+      scene.add(poleR);
+      lightPoles.push(poleR);
+    }
+
+    // Distant cyber grid horizon
+    const cyberGrid = new THREE.GridHelper(360, 60, 0x1e293b, 0x0c1322);
+    cyberGrid.position.y = -0.06;
+    scene.add(cyberGrid);
+
+
+    /* ===================================================================
+       4. PROCEDURAL 3D CAR & EMBEDDED DIAGNOSTIC SUBSYSTEMS
+       =================================================================== */
+    const carRoot = new THREE.Group();
+    scene.add(carRoot);
+
+    // Shared materials that respond dynamically to fault states
+    const CarMaterials = {
+      // Car Body Paint: sleek cyber metallic
+      body: new THREE.MeshPhysicalMaterial({
+        color: 0x0c1322,
+        metalness: 0.85,
+        roughness: 0.22,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.1,
+        transparent: true,
+        opacity: 0.94
+      }),
+      // Transparent polycarbonate hood window (reveals the engine)
+      hoodGlass: new THREE.MeshPhysicalMaterial({
+        color: 0x1e293b,
+        metalness: 0.9,
+        roughness: 0.05,
+        transmission: 0.85,
+        transparent: true,
+        opacity: 0.38
+      }),
+      // Cabin Glass Canopy
+      glass: new THREE.MeshPhysicalMaterial({
+        color: 0x031526,
+        metalness: 0.9,
+        roughness: 0.05,
+        transmission: 0.85,
+        transparent: true,
+        opacity: 0.4
+      }),
+      trim: new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.9, roughness: 0.3 }),
+      tire: new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.9 }),
+      rim: new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.9, roughness: 0.2 }),
+      headlight: new THREE.MeshBasicMaterial({ color: 0xa5f3fc }),
+      taillight: new THREE.MeshBasicMaterial({ color: 0xff1e28 }),
+
+      // ================= EMBEDDED DIAGNOSTIC SUBSYSTEM MATERIALS =================
+      // 1. ENGINE (FRONT BAY)
+      engineMetal: new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        metalness: 0.85,
+        roughness: 0.3,
+        emissive: new THREE.Color(0x002233),
+        emissiveIntensity: 0.2
+      }),
+      engineWire: new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.5
+      }),
+
+      // 2. BRAKES (AT WHEELS)
+      brakeDisc: new THREE.MeshStandardMaterial({
+        color: 0x64748b,
+        metalness: 0.9,
+        roughness: 0.25,
+        emissive: new THREE.Color(0x000000),
+        emissiveIntensity: 0.0
+      }),
+      brakeCaliper: new THREE.MeshStandardMaterial({
+        color: 0xd97706, // Bronze/gold caliper
+        metalness: 0.75,
+        roughness: 0.3,
+        emissive: new THREE.Color(0x000000),
+        emissiveIntensity: 0.0
+      }),
+
+      // 3. STEERING COLUMN & RACK (FRONT AXLE)
+      steeringMetal: new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        metalness: 0.8,
+        roughness: 0.3,
+        emissive: new THREE.Color(0x002233),
+        emissiveIntensity: 0.2
+      }),
+      steeringWire: new THREE.MeshBasicMaterial({
+        color: 0x0284c7,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.4
+      })
+    };
+
+    // Main Car Chassis Group
+    const carBodyGroup = new THREE.Group();
+    carRoot.add(carBodyGroup);
+
+    // 1. Lower Main Body Hull
+    const mainHull = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.55, 4.8), CarMaterials.body);
+    mainHull.position.y = 0.55;
+    mainHull.castShadow = true;
+    mainHull.receiveShadow = true;
+    carBodyGroup.add(mainHull);
+
+    // 2. Front Hood Slope
+    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.25, 1.6), CarMaterials.body);
+    hood.position.set(0, 0.72, 1.25);
+    hood.rotation.x = 0.08;
+    carBodyGroup.add(hood);
+
+    // Hood Diagnostic Polycarbonate Window (reveals the engine)
+    const hoodWindow = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 1.1), CarMaterials.hoodGlass);
+    hoodWindow.position.set(0, 0.86, 1.25);
+    hoodWindow.rotation.x = 0.08;
+    carBodyGroup.add(hoodWindow);
+
+    // 3. Cockpit Roof & Cabin
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.5, 2.1), CarMaterials.glass);
+    cabin.position.set(0, 1.05, -0.2);
+    carBodyGroup.add(cabin);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 1.8), CarMaterials.body);
+    roof.position.set(0, 1.32, -0.2);
+    carBodyGroup.add(roof);
+
+    // 4. Rear Aero Wing
+    const spoiler = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.06, 0.45), CarMaterials.trim);
+    spoiler.position.set(0, 1.15, -2.1);
+    carBodyGroup.add(spoiler);
+
+    const spoilerStandL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.4, 0.15), CarMaterials.trim);
+    spoilerStandL.position.set(-0.7, 0.95, -2.05);
+    const spoilerStandR = spoilerStandL.clone();
+    spoilerStandR.position.x = 0.7;
+    carBodyGroup.add(spoilerStandL, spoilerStandR);
+
+    // Headlights & Taillights
+    const headlightL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.1), CarMaterials.headlight);
+    headlightL.position.set(-0.75, 0.65, 2.41);
+    const headlightR = headlightL.clone();
+    headlightR.position.x = 0.75;
+    carBodyGroup.add(headlightL, headlightR);
+
+    const taillightBar = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.08, 0.1), CarMaterials.taillight);
+    taillightBar.position.set(0, 0.7, -2.41);
+    carBodyGroup.add(taillightBar);
+
+    // Headlight Spotlights illuminating the forward highway
+    const spotL = new THREE.SpotLight(0xa5f3fc, 3.5, 32, Math.PI / 7, 0.5, 1.2);
+    spotL.position.set(-0.75, 0.65, 2.45);
+    spotL.target.position.set(-0.75, 0, 16);
+    scene.add(spotL, spotL.target);
+
+    const spotR = spotL.clone();
+    spotR.position.x = 0.75;
+    spotR.target.position.set(0.75, 0, 16);
+    scene.add(spotR, spotR.target);
+
+
+    /* ===================================================================
+       4A. EMBEDDED ENGINE SYSTEM (FRONT HOOD)
+       =================================================================== */
+    const engineAssembly = new THREE.Group();
+    engineAssembly.position.set(0, 0.65, 1.2);
+    carBodyGroup.add(engineAssembly);
+
+    const engineBlock = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, 0.95), CarMaterials.engineMetal);
+    engineBlock.castShadow = true;
+    engineAssembly.add(engineBlock);
+
+    const engineWireMesh = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.56, 1.02), CarMaterials.engineWire);
+    engineAssembly.add(engineWireMesh);
+
+    const valveCoverL = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.85), CarMaterials.engineMetal);
+    valveCoverL.position.set(-0.35, 0.28, 0);
+    valveCoverL.rotation.z = 0.35;
+    const valveCoverR = valveCoverL.clone();
+    valveCoverR.position.x = 0.35;
+    valveCoverR.rotation.z = -0.35;
+    engineAssembly.add(valveCoverL, valveCoverR);
+
+    const plenum = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.7, 12), CarMaterials.engineMetal);
+    plenum.rotation.x = Math.PI / 2;
+    plenum.position.set(0, 0.38, 0);
+    engineAssembly.add(plenum);
+
+    const enginePointLight = new THREE.PointLight(0xff0022, 0, 4.5);
+    enginePointLight.position.set(0, 0.45, 0);
+    engineAssembly.add(enginePointLight);
+
+
+    /* ===================================================================
+       4B. EMBEDDED STEERING ASSEMBLY (FRONT AXLE & COLUMN)
+       =================================================================== */
+    const steeringAssembly = new THREE.Group();
+    steeringAssembly.position.set(0, 0.42, 1.4);
+    carBodyGroup.add(steeringAssembly);
+
+    const steerRack = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.8, 12), CarMaterials.steeringMetal);
+    steerRack.rotation.z = Math.PI / 2;
+    steeringAssembly.add(steerRack);
+
+    const steerRackWire = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.12, 0.12), CarMaterials.steeringWire);
+    steeringAssembly.add(steerRackWire);
+
+    const epsMotorBox = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.3), CarMaterials.steeringMetal);
+    epsMotorBox.position.set(0, 0.1, 0);
+    steeringAssembly.add(epsMotorBox);
+
+    const steerColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.1, 8), CarMaterials.steeringMetal);
+    steerColumn.rotation.x = -Math.PI / 4;
+    steerColumn.position.set(0, 0.45, -0.4);
+    steeringAssembly.add(steerColumn);
+
+    const steeringPointLight = new THREE.PointLight(0xff0044, 0, 3.5);
+    steeringPointLight.position.set(0, 0.25, 0);
+    steeringAssembly.add(steeringPointLight);
+
+
+    /* ===================================================================
+       4C. WHEELS & EMBEDDED BRAKING SYSTEM (AT WHEELS)
+       =================================================================== */
+    const wheels = [];
+    const brakeDiscs = [];
+    const brakeCalipers = [];
+    const brakeLights = [];
+
+    const frontWheelPivots = {
+      left: new THREE.Group(),
+      right: new THREE.Group()
+    };
+    frontWheelPivots.left.position.set(-1.08, 0.38, 1.42);
+    frontWheelPivots.right.position.set(1.08, 0.38, 1.42);
+    carBodyGroup.add(frontWheelPivots.left, frontWheelPivots.right);
+
+    function createWheel(isLeft) {
+      const wheelGroup = new THREE.Group();
+
+      const tireGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 24);
+      tireGeo.rotateZ(Math.PI / 2);
+      const tireMesh = new THREE.Mesh(tireGeo, CarMaterials.tire);
+      tireMesh.castShadow = true;
+      wheelGroup.add(tireMesh);
+
+      const rimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.31, 16);
+      rimGeo.rotateZ(Math.PI / 2);
+      const rimMesh = new THREE.Mesh(rimGeo, CarMaterials.rim);
+      wheelGroup.add(rimMesh);
+
+      for (let s = 0; s < 5; s++) {
+        const spokeGeo = new THREE.BoxGeometry(0.04, 0.38, 0.05);
+        const spoke = new THREE.Mesh(spokeGeo, CarMaterials.rim);
+        spoke.rotation.x = (s * Math.PI * 2) / 5;
+        spoke.position.x = isLeft ? -0.1 : 0.1;
+        wheelGroup.add(spoke);
+      }
+
+      // Brake Rotor Disc
+      const rotorGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.04, 20);
+      rotorGeo.rotateZ(Math.PI / 2);
+      const rotorMesh = new THREE.Mesh(rotorGeo, CarMaterials.brakeDisc);
+      rotorMesh.position.x = isLeft ? 0.08 : -0.08;
+      wheelGroup.add(rotorMesh);
+      brakeDiscs.push(rotorMesh);
+
+      // Brake Caliper
+      const caliperGeo = new THREE.BoxGeometry(0.12, 0.14, 0.16);
+      const caliperMesh = new THREE.Mesh(caliperGeo, CarMaterials.brakeCaliper);
+      caliperMesh.position.set(isLeft ? 0.08 : -0.08, 0.18, 0);
+      wheelGroup.add(caliperMesh);
+      brakeCalipers.push(caliperMesh);
+
+      const brakeGlow = new THREE.PointLight(0xff2200, 0, 2.2);
+      brakeGlow.position.set(isLeft ? -0.15 : 0.15, 0, 0);
+      wheelGroup.add(brakeGlow);
+      brakeLights.push(brakeGlow);
+
+      return wheelGroup;
+    }
+
+    const wheelFL = createWheel(true);
+    frontWheelPivots.left.add(wheelFL);
+    wheels.push(wheelFL);
+
+    const wheelFR = createWheel(false);
+    frontWheelPivots.right.add(wheelFR);
+    wheels.push(wheelFR);
+
+    const wheelRL = createWheel(true);
+    wheelRL.position.set(-1.08, 0.38, -1.42);
+    carBodyGroup.add(wheelRL);
+    wheels.push(wheelRL);
+
+    const wheelRR = createWheel(false);
+    wheelRR.position.set(1.08, 0.38, -1.42);
+    carBodyGroup.add(wheelRR);
+    wheels.push(wheelRR);
+
+
+    /* ===================================================================
+       4D. 3D PARTICLE SYSTEMS (IMPROVEMENT 2: STEAM & BRAKE MIST)
+       =================================================================== */
+    // 1. Engine Steam / Smoke Particle System
+    const steamCount = 120;
+    const steamGeo = new THREE.BufferGeometry();
+    const steamPositions = new Float32Array(steamCount * 3);
+    const steamVelocities = [];
+
+    for (let i = 0; i < steamCount; i++) {
+      steamPositions[i * 3] = (Math.random() - 0.5) * 0.8;
+      steamPositions[i * 3 + 1] = 0.8 + Math.random() * 0.2;
+      steamPositions[i * 3 + 2] = 0.9 + Math.random() * 0.6;
+      steamVelocities.push({
+        vx: (Math.random() - 0.5) * 0.3,
+        vy: 1.2 + Math.random() * 1.5,
+        vz: -2.5 - Math.random() * 2.0, // Blown backward by highway wind
+        life: Math.random()
+      });
+    }
+    steamGeo.setAttribute('position', new THREE.BufferAttribute(steamPositions, 3));
+    const steamMat = new THREE.PointsMaterial({
+      color: 0xff6644,
+      size: 0.18,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const steamParticles = new THREE.Points(steamGeo, steamMat);
+    carBodyGroup.add(steamParticles);
+
+    // 2. Brake Hydraulic Fluid Mist Particles
+    const mistCount = 80;
+    const mistGeo = new THREE.BufferGeometry();
+    const mistPositions = new Float32Array(mistCount * 3);
+    const mistVelocities = [];
+
+    for (let i = 0; i < mistCount; i++) {
+      const isFront = Math.random() > 0.5;
+      const isLeft = Math.random() > 0.5;
+      const baseX = isLeft ? -1.08 : 1.08;
+      const baseZ = isFront ? 1.42 : -1.42;
+
+      mistPositions[i * 3] = baseX + (Math.random() - 0.5) * 0.2;
+      mistPositions[i * 3 + 1] = 0.35 + (Math.random() - 0.5) * 0.2;
+      mistPositions[i * 3 + 2] = baseZ + (Math.random() - 0.5) * 0.2;
+      mistVelocities.push({
+        baseX, baseZ,
+        vx: (isLeft ? -1 : 1) * (0.8 + Math.random() * 0.8),
+        vy: Math.random() * 0.5,
+        vz: -4.0 - Math.random() * 3.0,
+        life: Math.random()
+      });
+    }
+    mistGeo.setAttribute('position', new THREE.BufferAttribute(mistPositions, 3));
+    const mistMat = new THREE.PointsMaterial({
+      color: 0xff2200,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const mistParticles = new THREE.Points(mistGeo, mistMat);
+    carBodyGroup.add(mistParticles);
+
+
+    /* ===================================================================
+       5. TELEMETRY, UI BINDINGS & STATE MANAGEMENT
+       =================================================================== */
+    const UI = {
+      // AI Status Panel
+      aiStatusPanel: document.getElementById('ai-status-panel'),
+      aiBgPulse: document.getElementById('ai-status-bg-pulse'),
+      aiBadge: document.getElementById('ai-badge'),
+      aiHeadline: document.getElementById('ai-headline'),
+      aiDescription: document.getElementById('ai-description'),
+      aiHealthScore: document.getElementById('ai-health-score'),
+      aiIconNominal: document.getElementById('ai-icon-nominal'),
+      aiIconAlert: document.getElementById('ai-icon-alert'),
+      aiStatusIconBox: document.getElementById('ai-status-icon-box'),
+      aiFaultList: document.getElementById('ai-fault-list'),
+
+      // Interactive Toggle Buttons
+      toggleEngine: document.getElementById('toggle-engine-fault'),
+      toggleBrake: document.getElementById('toggle-brake-fault'),
+      toggleSteering: document.getElementById('toggle-steering-fault'),
+      btnReset: document.getElementById('btn-reset-faults'),
+
+      engineBadge: document.querySelector('.fault-badge-engine'),
+      brakeBadge: document.querySelector('.fault-badge-brake'),
+      steeringBadge: document.querySelector('.fault-badge-steering'),
+      engineIndicator: document.querySelector('.engine-active-indicator'),
+      brakeIndicator: document.querySelector('.brake-active-indicator'),
+      steeringIndicator: document.querySelector('.steering-active-indicator'),
+
+      // ECU Section Status Tags
+      engineStatusTag: document.getElementById('engine-status-tag'),
+      brakeStatusTag: document.getElementById('brake-status-tag'),
+      steeringStatusTag: document.getElementById('steering-status-tag'),
+
+      // Readouts & Telemetry Gauges
+      rpmVal: document.getElementById('gauge-rpm-val'),
+      rpmBar: document.getElementById('gauge-rpm-bar'),
+      tempVal: document.getElementById('gauge-temp-val'),
+      tempBar: document.getElementById('gauge-temp-bar'),
+      fuelVal: document.getElementById('gauge-fuel-val'),
+      fuelBar: document.getElementById('gauge-fuel-bar'),
+
+      brakePressVal: document.getElementById('gauge-brake-press-val'),
+      brakePressBar: document.getElementById('gauge-brake-press-bar'),
+      btnPedalPress: document.getElementById('btn-pedal-press'),
+      brakeStatusLabel: document.getElementById('brake-status-label'),
+      brakeStatusBar: document.getElementById('brake-status-bar'),
+      brakeCornerDots: document.querySelectorAll('.brake-corner-dot'),
+
+      steerAngleVal: document.getElementById('gauge-steer-angle-val'),
+      steerAngleBar: document.getElementById('gauge-steer-angle-bar'),
+      steerTorqueVal: document.getElementById('gauge-steer-torque-val'),
+      steerTorqueBar: document.getElementById('gauge-steer-torque-bar'),
+
+      // HUD & Drive Modes
+      hudSpeed: document.getElementById('hud-speed'),
+      hudGear: document.getElementById('hud-gear'),
+      modeComfort: document.getElementById('mode-comfort'),
+      modeSport: document.getElementById('mode-sport'),
+      modeTrack: document.getElementById('mode-track'),
+      badgeLimpMode: document.getElementById('badge-limp-mode'),
+      logStream: document.getElementById('telemetry-log-stream'),
+
+      // Audio & Voice Controls
+      btnAudio: document.getElementById('btn-audio-toggle'),
+      btnAudioMode: document.getElementById('btn-audio-mode'),
+      audioModeLabel: document.getElementById('audio-mode-label'),
+      btnTestBeep: document.getElementById('btn-test-beep'),
+      btnVoiceToggle: document.getElementById('btn-voice-toggle'),
+      voiceDot: document.getElementById('voice-dot'),
+      voiceLabel: document.getElementById('voice-label'),
+      btnEngineSound: document.getElementById('btn-engine-sound'),
+      engineSoundDot: document.getElementById('engine-sound-dot'),
+      engineSoundLabel: document.getElementById('engine-sound-label'),
+      audioIconOn: document.getElementById('audio-icon-on'),
+      audioIconOff: document.getElementById('audio-icon-off'),
+      audioLabel: document.getElementById('audio-label'),
+      btnXray: document.getElementById('btn-xray'),
+
+      // OBD-II & DTC Controls
+      milDot: document.getElementById('mil-indicator-dot'),
+      milBadge: document.getElementById('mil-status-badge'),
+      dtcEmpty: document.getElementById('dtc-empty'),
+      dtcList: document.getElementById('dtc-list'),
+      btnClearDtcs: document.getElementById('btn-clear-dtcs'),
+
+      // Oscilloscope Canvas
+      telemetryCanvas: document.getElementById('telemetry-chart'),
+
+      camChase: document.getElementById('cam-chase'),
+      camEngine: document.getElementById('cam-engine'),
+      camBrake: document.getElementById('cam-brake'),
+      camSteering: document.getElementById('cam-steering'),
+
+      simPing: document.getElementById('sim-status-ping'),
+      simDot: document.getElementById('sim-status-dot'),
+    };
+
+    // Helper to append messages to the streaming CAN log
+    function addLogMessage(sender, text, isAlert = false) {
+      const now = new Date();
+      const timeStr = now.toTimeString().split(' ')[0] + '.' + String(now.getMilliseconds()).padStart(3, '0');
+      const div = document.createElement('div');
+      div.className = isAlert ? 'text-red-400 font-semibold flex items-start gap-1' : 'text-slate-400 flex items-start gap-1';
+      div.innerHTML = `<span class="${isAlert ? 'text-red-500' : 'text-cyan-500'}">[${timeStr}]</span> <span class="text-slate-200 font-bold">${sender}:</span> <span>${text}</span>`;
+      UI.logStream.appendChild(div);
+      UI.logStream.scrollTop = UI.logStream.scrollHeight;
+
+      while (UI.logStream.children.length > 35) {
+        UI.logStream.removeChild(UI.logStream.firstChild);
+      }
+    }
+
+    function hasActiveFault() {
+      return State.faults.engineOverheat || State.faults.brakeLeak || State.faults.steeringFailure;
+    }
+
+    // Set Active Drive Mode
+    function setDriveMode(mode, userInitiated = true) {
+      if (mode === 'limp') {
+        State.isLimpActive = true;
+        State.baseSpeed = 45.0;
+        UI.badgeLimpMode.classList.remove('hidden');
+        [UI.modeComfort, UI.modeSport, UI.modeTrack].forEach(b => {
+          b.className = 'px-2 py-1 text-[10px] font-tech font-bold rounded bg-slate-800 text-slate-500 cursor-not-allowed opacity-50';
+        });
+        if (userInitiated) {
+          audioSystem.speak("Automated Limp Home Mode engaged. Vehicle speed restricted to 45 kilometres per hour.");
+        }
+      } else {
+        State.isLimpActive = false;
+        State.driveMode = mode;
+        UI.badgeLimpMode.classList.add('hidden');
+
+        if (mode === 'comfort') State.baseSpeed = 108.0;
+        if (mode === 'sport') State.baseSpeed = 145.0;
+        if (mode === 'track') State.baseSpeed = 185.0;
+
+        const modes = [
+          { btn: UI.modeComfort, name: 'comfort' },
+          { btn: UI.modeSport, name: 'sport' },
+          { btn: UI.modeTrack, name: 'track' }
+        ];
+
+        modes.forEach(m => {
+          m.btn.className = (m.name === mode)
+            ? 'px-2 py-1 text-[10px] font-tech font-bold rounded bg-cyan-600/40 text-cyan-300 border border-cyan-500/60 transition'
+            : 'px-2 py-1 text-[10px] font-tech font-bold rounded bg-slate-800 text-slate-400 hover:text-white transition';
+        });
+
+        if (userInitiated) {
+          audioSystem.playClick(680);
+          audioSystem.speak(`${mode.toUpperCase()} mode activated.`);
+          addLogMessage('DRIVE_CORE', `Drive mode switched to [${mode.toUpperCase()}]. Cruising target: ${State.baseSpeed} KM/H.`);
+        }
+      }
+    }
+
+    // Update Real OBD-II Diagnostic Trouble Codes
+    function updateOBD2Codes() {
+      const { engineOverheat, brakeLeak, steeringFailure } = State.faults;
+      const anyFault = engineOverheat || brakeLeak || steeringFailure;
+
+      if (!anyFault) {
+        UI.milDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500';
+        UI.milBadge.className = 'text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold';
+        UI.milBadge.textContent = 'MIL LAMP: OFF';
+        UI.dtcEmpty.classList.remove('hidden');
+        UI.dtcList.classList.add('hidden');
+        UI.dtcList.innerHTML = '';
+        return;
+      }
+
+      UI.milDot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 animate-ping';
+      UI.milBadge.className = 'text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-500/30 text-red-300 border border-red-500 font-bold animate-pulse';
+      UI.milBadge.textContent = 'MIL: ILLUMINATED (CHECK ENGINE)';
+      UI.dtcEmpty.classList.add('hidden');
+      UI.dtcList.classList.remove('hidden');
+      UI.dtcList.innerHTML = '';
+
+      if (engineOverheat) {
+        UI.dtcList.innerHTML += `
+          <div class="p-2.5 rounded-lg bg-red-950/60 border border-red-900/60 flex items-start justify-between font-mono text-[11px]">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-red-400 font-bold font-tech text-sm tracking-wider">[P0217]</span>
+                <span class="text-red-200 font-semibold">Engine Coolant Over-Temperature Condition</span>
+                <span class="text-[9px] px-1 rounded bg-red-900/80 text-red-300">CONFIRMED</span>
+              </div>
+              <p class="text-[10px] text-slate-300 mt-1">Coolant temp exceeds 120°C safety ceiling. Thermostat valve stuck closed.</p>
+              <div class="mt-1 flex gap-3 text-[9px] text-red-400/80">
+                <span>FREEZE FRAME: ${State.telemetry.coolantTemp.toFixed(1)}°C</span>
+                <span>RPM: ${Math.round(State.telemetry.rpm)}</span>
+                <span>LOAD: 98%</span>
+              </div>
+            </div>
+            <span class="text-[10px] font-bold text-red-400">SEV-1</span>
+          </div>
+          <div class="p-2 rounded-lg bg-red-950/40 border border-red-900/40 font-mono text-[11px]">
+            <div class="flex items-center gap-2">
+              <span class="text-amber-400 font-bold font-tech tracking-wider">[P1289]</span>
+              <span class="text-slate-300 text-[10px]">Cylinder Head Temperature Sensor Circuit High Input</span>
+            </div>
+          </div>
+        `;
+      }
+
+      if (brakeLeak) {
+        UI.dtcList.innerHTML += `
+          <div class="p-2.5 rounded-lg bg-red-950/60 border border-red-900/60 flex items-start justify-between font-mono text-[11px]">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-red-400 font-bold font-tech text-sm tracking-wider">[C0040]</span>
+                <span class="text-red-200 font-semibold">Brake Hydraulic Pressure Circuit A/B Collapse</span>
+                <span class="text-[9px] px-1 rounded bg-red-900/80 text-red-300">CONFIRMED</span>
+              </div>
+              <p class="text-[10px] text-slate-300 mt-1">Pressure dropped below 15 PSI threshold. Fluid reservoir breach detected.</p>
+              <div class="mt-1 flex gap-3 text-[9px] text-red-400/80">
+                <span>PRESSURE: ${State.telemetry.brakePressure.toFixed(1)} PSI</span>
+                <span>CIRCUIT: PRIMARY/SECONDARY</span>
+              </div>
+            </div>
+            <span class="text-[10px] font-bold text-red-400">SEV-1</span>
+          </div>
+          <div class="p-2 rounded-lg bg-red-950/40 border border-red-900/40 font-mono text-[11px]">
+            <div class="flex items-center gap-2">
+              <span class="text-amber-400 font-bold font-tech tracking-wider">[C1201]</span>
+              <span class="text-slate-300 text-[10px]">ABS Dynamic Braking & ESC Torque Reduction Inoperative</span>
+            </div>
+          </div>
+        `;
+      }
+
+      if (steeringFailure) {
+        UI.dtcList.innerHTML += `
+          <div class="p-2.5 rounded-lg bg-red-950/60 border border-red-900/60 flex items-start justify-between font-mono text-[11px]">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-red-400 font-bold font-tech text-sm tracking-wider">[C1511]</span>
+                <span class="text-red-200 font-semibold">EPS Torque Transducer Signal Voltage Abnormal</span>
+                <span class="text-[9px] px-1 rounded bg-red-900/80 text-red-300">CONFIRMED</span>
+              </div>
+              <p class="text-[10px] text-slate-300 mt-1">Electric assist servo decoupled. Heavy manual override torque required.</p>
+              <div class="mt-1 flex gap-3 text-[9px] text-red-400/80">
+                <span>TORQUE: ${State.telemetry.columnTorque.toFixed(1)} Nm</span>
+                <span>STATUS: MOTOR_OFFLINE</span>
+              </div>
+            </div>
+            <span class="text-[10px] font-bold text-red-400">SEV-2</span>
+          </div>
+        `;
+      }
+    }
+
+    // Bind Toggle Buttons & Matrix Events
+    function setupMatrixEvents() {
+      // 1. ENGINE OVERHEAT TOGGLE
+      UI.toggleEngine.addEventListener('click', () => {
+        State.faults.engineOverheat = !State.faults.engineOverheat;
+        audioSystem.playClick(State.faults.engineOverheat ? 720 : 440);
+        updateSystemState();
+        if (State.faults.engineOverheat) {
+          audioSystem.speak("Warning: Powertrain thermal runaway. Coolant threshold exceeded.");
+          setDriveMode('limp', false);
+        } else {
+          audioSystem.speak("Engine cooling circuit normalized.");
+          setDriveMode(State.driveMode, false);
+        }
+        addLogMessage('ECU_0x1A', State.faults.engineOverheat 
+          ? 'CRITICAL FAULT: Engine thermal runaway detected! Coolant valve jammed.' 
+          : 'RESOLVED: Engine coolant circuit normalized to nominal band.', 
+          State.faults.engineOverheat
+        );
+      });
+
+      // 2. BRAKE HYDRAULIC LEAK TOGGLE
+      UI.toggleBrake.addEventListener('click', () => {
+        State.faults.brakeLeak = !State.faults.brakeLeak;
+        audioSystem.playClick(State.faults.brakeLeak ? 720 : 440);
+        updateSystemState();
+        if (State.faults.brakeLeak) {
+          audioSystem.speak("Warning: Brake hydraulic pressure collapsed. Line rupture.");
+          setDriveMode('limp', false);
+        } else {
+          audioSystem.speak("Hydraulic line pressure restored.");
+          if (!State.faults.engineOverheat) setDriveMode(State.driveMode, false);
+        }
+        addLogMessage('ECU_0x2B', State.faults.brakeLeak 
+          ? 'CRITICAL FAULT: Hydraulic line rupture! Line pressure loss in circuit A/B.' 
+          : 'RESOLVED: Hydraulic lines repressurized. Pressure optimal.', 
+          State.faults.brakeLeak
+        );
+      });
+
+      // 3. STEERING ASSIST FAILURE TOGGLE
+      UI.toggleSteering.addEventListener('click', () => {
+        State.faults.steeringFailure = !State.faults.steeringFailure;
+        audioSystem.playClick(State.faults.steeringFailure ? 720 : 440);
+        updateSystemState();
+        if (State.faults.steeringFailure) {
+          audioSystem.speak("Caution: Steering assist motor failure. Manual steering required.");
+        } else {
+          audioSystem.speak("Steering assist re-engaged.");
+        }
+        addLogMessage('ECU_0x3C', State.faults.steeringFailure 
+          ? 'CRITICAL FAULT: EPS motor torque loss. Assist degraded to manual.' 
+          : 'RESOLVED: Electric Power Steering assist re-engaged.', 
+          State.faults.steeringFailure
+        );
+      });
+
+      // RESET ALL BUTTON
+      UI.btnReset.addEventListener('click', () => {
+        State.faults.engineOverheat = false;
+        State.faults.brakeLeak = false;
+        State.faults.steeringFailure = false;
+        audioSystem.playClick(520);
+        audioSystem.speak("All diagnostic faults cleared. Systems nominal.");
+        setDriveMode(State.driveMode, false);
+        updateSystemState();
+        addLogMessage('CAN_MASTER', 'System override: ALL FAULT INJECTIONS CLEARED.');
+      });
+
+      // CLEAR DTCS BUTTON
+      if (UI.btnClearDtcs) {
+        UI.btnClearDtcs.addEventListener('click', () => {
+          State.faults.engineOverheat = false;
+          State.faults.brakeLeak = false;
+          State.faults.steeringFailure = false;
+          audioSystem.playClick(620);
+          updateSystemState();
+          addLogMessage('OBD2_SCANNER', 'Service Tool: Mode 04 Clear Emission-Related Diagnostic Information executed.');
+        });
+      }
+
+      // DRIVE MODES
+      UI.modeComfort.addEventListener('click', () => setDriveMode('comfort', true));
+      UI.modeSport.addEventListener('click', () => setDriveMode('sport', true));
+      UI.modeTrack.addEventListener('click', () => setDriveMode('track', true));
+
+      // MOMENTARY BRAKE PEDAL TAP
+      UI.btnPedalPress.addEventListener('mousedown', () => {
+        State.telemetry.brakePedalActive = true;
+      });
+      window.addEventListener('mouseup', () => {
+        State.telemetry.brakePedalActive = false;
+      });
+
+      // AUDIO WARNING TOGGLE
+      UI.btnAudio.addEventListener('click', () => {
+        State.audioEnabled = !State.audioEnabled;
+        if (State.audioEnabled) {
+          audioSystem.init();
+          audioSystem.resume();
+          UI.audioIconOn.classList.remove('hidden');
+          UI.audioIconOff.classList.add('hidden');
+          UI.audioLabel.textContent = 'ARMED';
+          audioSystem.playClick(800);
+          if (hasActiveFault()) audioSystem.startAlarm();
+        } else {
+          audioSystem.stopAlarm();
+          UI.audioIconOn.classList.add('hidden');
+          UI.audioIconOff.classList.remove('hidden');
+          UI.audioLabel.textContent = 'MUTED';
+        }
+      });
+
+      // TEST BEEP BUTTON
+      if (UI.btnTestBeep) {
+        UI.btnTestBeep.addEventListener('click', () => {
+          audioSystem.init();
+          audioSystem.resume();
+          audioSystem.playWarningPulse();
+          addLogMessage('AUDIO_DIAG', `Diagnostic audio test: [${(State.audioPattern || 'triple').toUpperCase()}] played.`);
+        });
+      }
+
+      // CYCLE AUDIO MODE (TRIPLE BEEP -> TRI-TONE -> DUAL BEEP)
+      if (UI.btnAudioMode) {
+        UI.btnAudioMode.addEventListener('click', () => {
+          audioSystem.init();
+          audioSystem.resume();
+          if (State.audioPattern === 'triple') {
+            State.audioPattern = 'crescendo';
+            UI.audioModeLabel.textContent = 'TRI-TONE (3x)';
+          } else if (State.audioPattern === 'crescendo') {
+            State.audioPattern = 'dual';
+            UI.audioModeLabel.textContent = 'DUAL BEEP (2x)';
+          } else {
+            State.audioPattern = 'triple';
+            UI.audioModeLabel.textContent = 'TRIPLE BEEP (3x)';
+          }
+          audioSystem.playClick(750);
+          addLogMessage('CAN_AUDIO', `Cockpit chime pattern configured: ${UI.audioModeLabel.textContent}`);
+        });
+      }
+
+      // VOICE ANNUNCIATOR TOGGLE
+      if (UI.btnVoiceToggle) {
+        UI.btnVoiceToggle.addEventListener('click', () => {
+          State.voiceEnabled = !State.voiceEnabled;
+          audioSystem.playClick(State.voiceEnabled ? 700 : 400);
+          UI.voiceDot.className = State.voiceEnabled ? 'w-1.5 h-1.5 rounded-full bg-emerald-400' : 'w-1.5 h-1.5 rounded-full bg-slate-500';
+          UI.voiceLabel.textContent = State.voiceEnabled ? 'VOICE: ON' : 'VOICE: OFF';
+          if (State.voiceEnabled) audioSystem.speak("Voice annunciator enabled.");
+        });
+      }
+
+      // ENGINE SOUND TOGGLE
+      if (UI.btnEngineSound) {
+        UI.btnEngineSound.addEventListener('click', () => {
+          State.engineSoundEnabled = !State.engineSoundEnabled;
+          audioSystem.init();
+          audioSystem.resume();
+          audioSystem.playClick(State.engineSoundEnabled ? 700 : 400);
+          UI.engineSoundDot.className = State.engineSoundEnabled ? 'w-1.5 h-1.5 rounded-full bg-emerald-400' : 'w-1.5 h-1.5 rounded-full bg-slate-500';
+          UI.engineSoundLabel.textContent = State.engineSoundEnabled ? 'ENGINE SND: ON' : 'ENGINE SND: OFF';
+        });
+      }
+
+      // X-RAY DIAGNOSTICS TOGGLE
+      UI.btnXray.addEventListener('click', () => {
+        State.xrayEnabled = !State.xrayEnabled;
+        audioSystem.playClick(580);
+        CarMaterials.body.opacity = State.xrayEnabled ? 0.22 : 0.94;
+        CarMaterials.body.wireframe = State.xrayEnabled;
+        CarMaterials.body.needsUpdate = true;
+        UI.btnXray.classList.toggle('bg-cyan-600/40', State.xrayEnabled);
+        UI.btnXray.classList.toggle('border-cyan-400', State.xrayEnabled);
+      });
+    }
+
+    // Refresh UI & Trigger Audio Alarms based on active faults
+    function updateSystemState() {
+      const { engineOverheat, brakeLeak, steeringFailure } = State.faults;
+      const anyFault = engineOverheat || brakeLeak || steeringFailure;
+
+      // Update OBD-II Diagnostic Trouble Codes
+      updateOBD2Codes();
+
+      // Update Button Badges & Indicators
+      UI.engineBadge.textContent = engineOverheat ? 'FAULT: ACTIVE' : 'NORMAL';
+      UI.engineBadge.className = `fault-badge-engine text-[9px] font-mono px-1.5 py-0.5 rounded transition ${engineOverheat ? 'bg-red-500/25 text-red-300 border border-red-500/50' : 'bg-slate-700/80 text-slate-300'}`;
+      UI.engineIndicator.style.width = engineOverheat ? '100%' : '0%';
+      UI.toggleEngine.classList.toggle('border-red-500/70', engineOverheat);
+      UI.toggleEngine.classList.toggle('bg-red-950/25', engineOverheat);
+
+      UI.brakeBadge.textContent = brakeLeak ? 'FAULT: ACTIVE' : 'NORMAL';
+      UI.brakeBadge.className = `fault-badge-brake text-[9px] font-mono px-1.5 py-0.5 rounded transition ${brakeLeak ? 'bg-red-500/25 text-red-300 border border-red-500/50' : 'bg-slate-700/80 text-slate-300'}`;
+      UI.brakeIndicator.style.width = brakeLeak ? '100%' : '0%';
+      UI.toggleBrake.classList.toggle('border-red-500/70', brakeLeak);
+      UI.toggleBrake.classList.toggle('bg-red-950/25', brakeLeak);
+
+      UI.steeringBadge.textContent = steeringFailure ? 'FAULT: ACTIVE' : 'NORMAL';
+      UI.steeringBadge.className = `fault-badge-steering text-[9px] font-mono px-1.5 py-0.5 rounded transition ${steeringFailure ? 'bg-red-500/25 text-red-300 border border-red-500/50' : 'bg-slate-700/80 text-slate-300'}`;
+      UI.steeringIndicator.style.width = steeringFailure ? '100%' : '0%';
+      UI.toggleSteering.classList.toggle('border-red-500/70', steeringFailure);
+      UI.toggleSteering.classList.toggle('bg-red-950/25', steeringFailure);
+
+      // AUDIO ALARM WARNING STATE
+      if (anyFault) {
+        audioSystem.startAlarm();
+      } else {
+        audioSystem.stopAlarm();
+      }
+
+      // =========================================================
+      // AI ANALYTICS STATUS PANEL STATE MANAGEMENT
+      // =========================================================
+      if (anyFault) {
+        // Switch to ANOMALY DETECTED (Red) with Flashing Banner
+        UI.aiStatusPanel.classList.remove('border-emerald-500/50', 'glow-nominal');
+        UI.aiStatusPanel.classList.add('border-red-500', 'glow-critical', 'bg-red-950/40');
+
+        UI.aiBgPulse.classList.remove('bg-emerald-500/15');
+        UI.aiBgPulse.classList.add('bg-red-500/30', 'animate-ping');
+
+        UI.aiStatusIconBox.classList.remove('bg-emerald-500/20', 'border-emerald-500/40', 'text-emerald-400');
+        UI.aiStatusIconBox.classList.add('bg-red-500/25', 'border-red-500/60', 'text-red-400');
+
+        UI.aiIconNominal.classList.add('hidden');
+        UI.aiIconAlert.classList.remove('hidden');
+
+        UI.aiBadge.textContent = 'ANOMALY DETECTED';
+        UI.aiBadge.className = 'px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider bg-red-500/30 text-red-300 border border-red-500 animate-pulse';
+
+        // Flashing Red CRITICAL FAULT DETECTED banner
+        UI.aiHeadline.textContent = 'CRITICAL FAULT DETECTED';
+        UI.aiHeadline.className = 'font-tech text-lg font-bold text-red-400 tracking-wide mt-0.5 animate-pulse';
+
+        // Health Score decrement
+        const penalty = (engineOverheat ? 38 : 0) + (brakeLeak ? 34 : 0) + (steeringFailure ? 26 : 0);
+        UI.aiHealthScore.textContent = `${Math.max(12, 99.8 - penalty).toFixed(1)}%`;
+        UI.aiHealthScore.className = 'font-tech text-2xl font-bold text-red-400';
+
+        // Subsystem issue breakdown list
+        UI.aiFaultList.classList.remove('hidden');
+        UI.aiFaultList.innerHTML = '';
+        const issueNames = [];
+
+        if (engineOverheat) {
+          issueNames.push('Engine Thermal Runaway');
+          UI.aiFaultList.innerHTML += `
+            <div class="flex items-center justify-between text-red-300 bg-red-950/70 px-2.5 py-1.5 rounded border border-red-900/60">
+              <span class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span> [ENGINE ECU 0x1A]: Coolant Temp exceeds 120°C critical threshold. Cylinder head thermal stress imminent.</span>
+              <span class="font-bold text-red-400">SEV-1</span>
+            </div>`;
+        }
+        if (brakeLeak) {
+          issueNames.push('Brake Hydraulic Pressure Collapse');
+          UI.aiFaultList.innerHTML += `
+            <div class="flex items-center justify-between text-red-300 bg-red-950/70 px-2.5 py-1.5 rounded border border-red-900/60">
+              <span class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span> [BRAKE ECU 0x2B]: Hydraulic line rupture. Line pressure dropped below 15 PSI. Stopping distance compromised.</span>
+              <span class="font-bold text-red-400">SEV-1</span>
+            </div>`;
+        }
+        if (steeringFailure) {
+          issueNames.push('EPS Steering Assist Failure');
+          UI.aiFaultList.innerHTML += `
+            <div class="flex items-center justify-between text-red-300 bg-red-950/70 px-2.5 py-1.5 rounded border border-red-900/60">
+              <span class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span> [STEERING ECU 0x3C]: EPS actuator transducer fault. Assist offline; heavy manual torque required.</span>
+              <span class="font-bold text-red-400">SEV-2</span>
+            </div>`;
+        }
+
+        UI.aiDescription.textContent = `Immediate passenger acoustic warning active. Subsystems affected: ${issueNames.join(', ')}.`;
+
+        // 3D Viewport status pill update
+        UI.simPing.className = 'animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75';
+        UI.simDot.className = 'relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500';
+
+      } else {
+        // Return to NORMAL (Green)
+        UI.aiStatusPanel.classList.remove('border-red-500', 'glow-critical', 'bg-red-950/40');
+        UI.aiStatusPanel.classList.add('border-emerald-500/50', 'glow-nominal');
+
+        UI.aiBgPulse.classList.remove('bg-red-500/30', 'animate-ping');
+        UI.aiBgPulse.classList.add('bg-emerald-500/15');
+
+        UI.aiStatusIconBox.classList.remove('bg-red-500/25', 'border-red-500/60', 'text-red-400');
+        UI.aiStatusIconBox.classList.add('bg-emerald-500/20', 'border-emerald-500/40', 'text-emerald-400');
+
+        UI.aiIconNominal.classList.remove('hidden');
+        UI.aiIconAlert.classList.add('hidden');
+
+        UI.aiBadge.textContent = 'NORMAL';
+        UI.aiBadge.className = 'px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+
+        UI.aiHeadline.textContent = 'SYSTEM NOMINAL';
+        UI.aiHeadline.className = 'font-tech text-lg font-bold text-white tracking-wide mt-0.5';
+
+        UI.aiDescription.textContent = 'All active telemetry loops operate inside nominal bounds. Engine cooling, hydraulic line integrity, and electric steering assist verified.';
+
+        UI.aiHealthScore.textContent = '99.8%';
+        UI.aiHealthScore.className = 'font-tech text-2xl font-bold text-emerald-400';
+
+        UI.aiFaultList.classList.add('hidden');
+
+        // 3D Viewport status pill update
+        UI.simPing.className = 'animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75';
+        UI.simDot.className = 'relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500';
+      }
+
+      // Update Section Tags
+      if (engineOverheat) {
+        UI.engineStatusTag.textContent = 'CRITICAL • THERMAL RUNAWAY';
+        UI.engineStatusTag.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/50 animate-pulse';
+      } else {
+        UI.engineStatusTag.textContent = 'ONLINE • REGULATED';
+        UI.engineStatusTag.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+      }
+
+      if (brakeLeak) {
+        UI.brakeStatusTag.textContent = 'CRITICAL • HYDRAULIC LEAK';
+        UI.brakeStatusTag.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/50 animate-pulse';
+        UI.brakeCornerDots.forEach(dot => {
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 animate-ping brake-corner-dot';
+        });
+      } else {
+        UI.brakeStatusTag.textContent = 'ABS: ARMED • PRESSURE NOMINAL';
+        UI.brakeStatusTag.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+        UI.brakeCornerDots.forEach(dot => {
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 brake-corner-dot';
+        });
+      }
+
+      if (steeringFailure) {
+        UI.steeringStatusTag.textContent = 'ASSIST FAILURE • MANUAL ONLY';
+        UI.steeringStatusTag.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/50 animate-pulse';
+      } else {
+        UI.steeringStatusTag.textContent = 'EPS ASSIST: ACTIVE';
+        UI.steeringStatusTag.className = 'text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+      }
+    }
+
+
+    /* ===================================================================
+       6. REAL-TIME WAVEFORM OSCILLOSCOPE (IMPROVEMENT 1: CANVAS CHART)
+       =================================================================== */
+    const chartHistory = {
+      coolant: new Array(100).fill(89.5),
+      rpm: new Array(100).fill(2450),
+      brake: new Array(100).fill(86.0)
+    };
+
+    function drawTelemetryOscilloscope() {
+      const cvs = UI.telemetryCanvas;
+      if (!cvs) return;
+      const ctx = cvs.getContext('2d');
+      const w = cvs.clientWidth;
+      const h = cvs.clientHeight;
+
+      if (cvs.width !== w || cvs.height !== h) {
+        cvs.width = w;
+        cvs.height = h;
+      }
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Background grid lines
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+
+      for (let y = 0.25; y < 1.0; y += 0.25) {
+        ctx.beginPath();
+        ctx.moveTo(0, y * h);
+        ctx.lineTo(w, y * h);
+        ctx.stroke();
+      }
+      for (let x = 0.2; x < 1.0; x += 0.2) {
+        ctx.beginPath();
+        ctx.moveTo(x * w, 0);
+        ctx.lineTo(x * w, h);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      const len = chartHistory.coolant.length;
+      const step = w / (len - 1);
+
+      // Helper function to draw a line
+      function drawTrace(data, minVal, maxVal, color, lineWidth = 2) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.beginPath();
+
+        for (let i = 0; i < len; i++) {
+          const val = data[i];
+          const norm = Math.max(0, Math.min(1, (val - minVal) / (maxVal - minVal)));
+          const x = i * step;
+          const y = h - (norm * (h - 16) + 8);
+
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // 1. Coolant Trace (Green or Red when hot) - Range 60°C to 140°C
+      const coolantColor = State.telemetry.coolantTemp > 105 ? '#ef4444' : '#10b981';
+      drawTrace(chartHistory.coolant, 60, 140, coolantColor, 2.5);
+
+      // 2. RPM Trace (Cyan) - Range 0 to 7000 RPM
+      drawTrace(chartHistory.rpm, 0, 7000, '#38bdf8', 1.8);
+
+      // 3. Brake Pressure Trace (Indigo / Red on collapse) - Range 0 to 120 PSI
+      const brakeColor = State.telemetry.brakePressure < 30 ? '#f43f5e' : '#818cf8';
+      drawTrace(chartHistory.brake, 0, 120, brakeColor, 1.8);
+    }
+
+
+    /* ===================================================================
+       7. CAMERA PRESETS & HUD CONTROLS
+       =================================================================== */
+    const CameraPresets = {
+      chase: { pos: [-8.5, 4.8, 11.5], target: [0, 0.8, 0] },
+      engine: { pos: [0.6, 2.1, 3.2], target: [0, 0.7, 1.2] },
+      brake: { pos: [-2.4, 0.75, 1.9], target: [-1.08, 0.38, 1.42] },
+      steering: { pos: [-0.1, 1.8, 2.7], target: [0, 0.42, 1.4] },
+    };
+
+    let targetCamPos = new THREE.Vector3().fromArray(CameraPresets.chase.pos);
+    let targetCamLook = new THREE.Vector3().fromArray(CameraPresets.chase.target);
+
+    function setupCameraEvents() {
+      const presets = [
+        { btn: UI.camChase, name: 'chase' },
+        { btn: UI.camEngine, name: 'engine' },
+        { btn: UI.camBrake, name: 'brake' },
+        { btn: UI.camSteering, name: 'steering' }
+      ];
+
+      presets.forEach(({ btn, name }) => {
+        btn.addEventListener('click', () => {
+          State.currentCameraPreset = name;
+          audioSystem.playClick(640);
+
+          presets.forEach(p => {
+            p.btn.className = (p.name === name)
+              ? 'px-2.5 py-1 text-[11px] font-tech font-semibold tracking-wider rounded bg-cyan-600/30 text-cyan-300 border border-cyan-500/60 hover:bg-cyan-600/50 transition'
+              : 'px-2.5 py-1 text-[11px] font-tech font-semibold tracking-wider rounded bg-slate-800/80 text-slate-400 hover:text-slate-200 hover:bg-slate-700/70 transition';
+          });
+
+          const p = CameraPresets[name];
+          targetCamPos.set(p.pos[0], p.pos[1], p.pos[2]);
+          targetCamLook.set(p.target[0], p.target[1], p.target[2]);
+        });
+      });
+    }
+
+
+    /* ===================================================================
+       8. MAIN 3D ANIMATION LOOP & TELEMETRY ENGINE
+       =================================================================== */
+    setupMatrixEvents();
+    setupCameraEvents();
+
+    const clock = new THREE.Clock();
+    let simTime = 0;
+    let chartSampleTimer = 0;
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const delta = clock.getDelta();
+      simTime += delta;
+      chartSampleTimer += delta;
+
+      // 1. VEHICLE VELOCITY & DRIVE MODE DYNAMICS
+      let targetSpeed = State.baseSpeed;
+      if (State.faults.engineOverheat || State.faults.brakeLeak) {
+        // Enforce automated Limp Home safety restriction
+        targetSpeed = 45.0;
+        if (!State.isLimpActive) {
+          setDriveMode('limp', false);
+        }
+      }
+
+      State.telemetry.vehicleSpeed += (targetSpeed - State.telemetry.vehicleSpeed) * (delta * 1.5);
+      UI.hudSpeed.textContent = Math.round(State.telemetry.vehicleSpeed);
+
+      // Gear calculation based on speed
+      if (State.telemetry.vehicleSpeed < 30) UI.hudGear.textContent = 'D1';
+      else if (State.telemetry.vehicleSpeed < 55) UI.hudGear.textContent = 'D2';
+      else if (State.telemetry.vehicleSpeed < 80) UI.hudGear.textContent = 'D3';
+      else if (State.telemetry.vehicleSpeed < 105) UI.hudGear.textContent = 'D4';
+      else if (State.telemetry.vehicleSpeed < 140) UI.hudGear.textContent = 'D5';
+      else if (State.telemetry.vehicleSpeed < 170) UI.hudGear.textContent = 'D6';
+      else UI.hudGear.textContent = 'D7';
+
+
+      // 2. DYNAMIC TELEMETRY SIMULATION
+      const naturalNoise = Math.sin(simTime * 2.4);
+      const rapidNoise = Math.sin(simTime * 8.0);
+
+      // --- Engine ECU (RPM, Coolant Temp, Fuel Flow) ---
+      let targetNormalRpm = 2450;
+      if (State.driveMode === 'sport') targetNormalRpm = 3600;
+      if (State.driveMode === 'track') targetNormalRpm = 5100;
+      if (State.isLimpActive) targetNormalRpm = 1750;
+
+      if (State.faults.engineOverheat) {
+        // Coolant temperature rapidly spikes to 120°C - 132°C
+        State.telemetry.coolantTemp += (128.5 + naturalNoise * 2.5 - State.telemetry.coolantTemp) * (delta * 0.9);
+        // RPM struggles / shudders violently
+        State.telemetry.rpm += (2850 + rapidNoise * 480 - State.telemetry.rpm) * (delta * 4.5);
+        State.telemetry.fuelFlow += (9.6 + naturalNoise * 1.4 - State.telemetry.fuelFlow) * (delta * 2.0);
+      } else {
+        // Gradually normalizes to 85°C - 95°C
+        State.telemetry.coolantTemp += (89.5 + naturalNoise * 2.0 - State.telemetry.coolantTemp) * (delta * 0.4);
+        // Normal continuous RPM fluctuation
+        State.telemetry.rpm += (targetNormalRpm + naturalNoise * 280 - State.telemetry.rpm) * (delta * 2.2);
+        State.telemetry.fuelFlow += (7.3 + (targetNormalRpm / 2400) * 1.2 + naturalNoise * 0.5 - State.telemetry.fuelFlow) * (delta * 1.5);
+      }
+
+      // --- Braking ECU (Line Pressure, Status On/Off) ---
+      if (State.faults.brakeLeak) {
+        // Hydraulic pressure collapses to 5 - 12 PSI
+        State.telemetry.brakePressure += (7.5 + Math.random() * 4.0 - State.telemetry.brakePressure) * (delta * 2.8);
+      } else if (State.telemetry.brakePedalActive) {
+        // High pressure applied when user presses TAP BRAKE
+        State.telemetry.brakePressure += (115.0 - State.telemetry.brakePressure) * (delta * 8.0);
+      } else {
+        // Gradually normalizes to nominal 82 - 90 PSI
+        State.telemetry.brakePressure += (86.0 + naturalNoise * 3.0 - State.telemetry.brakePressure) * (delta * 1.8);
+      }
+
+      // --- Steering ECU (Angle degrees, Column Torque Nm) ---
+      if (State.faults.steeringFailure) {
+        // Torque drops or surges with high manual effort
+        State.telemetry.columnTorque += (0.2 + Math.abs(rapidNoise) * 0.4 - State.telemetry.columnTorque) * (delta * 3.5);
+        State.telemetry.steeringAngle += (naturalNoise * 4.5 - State.telemetry.steeringAngle) * (delta * 1.2);
+      } else {
+        // Power assist smooth tracking
+        State.telemetry.columnTorque += (2.6 + naturalNoise * 0.4 - State.telemetry.columnTorque) * (delta * 2.0);
+        State.telemetry.steeringAngle = Math.sin(simTime * 1.1) * 2.4;
+      }
+
+      // Update Procedural Engine Audio Drone
+      audioSystem.updateEngineAudio(State.telemetry.rpm, State.faults.engineOverheat);
+
+      // Record Telemetry Samples for Oscilloscope (every 100ms)
+      if (chartSampleTimer >= 0.1) {
+        chartSampleTimer = 0;
+        chartHistory.coolant.shift();
+        chartHistory.coolant.push(State.telemetry.coolantTemp);
+
+        chartHistory.rpm.shift();
+        chartHistory.rpm.push(State.telemetry.rpm);
+
+        chartHistory.brake.shift();
+        chartHistory.brake.push(State.telemetry.brakePressure);
+
+        drawTelemetryOscilloscope();
+      }
+
+      // Update Digital Gauges
+      UI.rpmVal.textContent = Math.round(State.telemetry.rpm);
+      UI.rpmBar.style.width = `${Math.min(100, (State.telemetry.rpm / 7000) * 100)}%`;
+      if (State.telemetry.rpm > 3500 || State.faults.engineOverheat) {
+        UI.rpmBar.className = 'h-full bg-red-500 transition-all duration-150';
+      } else {
+        UI.rpmBar.className = 'h-full bg-gradient-to-r from-cyan-500 to-blue-500 transition-all duration-150';
+      }
+
+      UI.tempVal.textContent = State.telemetry.coolantTemp.toFixed(1);
+      UI.tempBar.style.width = `${Math.min(100, (State.telemetry.coolantTemp / 140) * 100)}%`;
+      if (State.telemetry.coolantTemp > 105) {
+        UI.tempVal.className = 'font-tech text-2xl font-bold text-red-400 tracking-tight animate-pulse';
+        UI.tempBar.className = 'h-full bg-red-500 transition-all duration-300';
+      } else {
+        UI.tempVal.className = 'font-tech text-2xl font-bold text-white tracking-tight';
+        UI.tempBar.className = 'h-full bg-emerald-500 transition-all duration-300';
+      }
+
+      UI.fuelVal.textContent = State.telemetry.fuelFlow.toFixed(1);
+      UI.fuelBar.style.width = `${Math.min(100, (State.telemetry.fuelFlow / 16) * 100)}%`;
+
+      UI.brakePressVal.textContent = State.telemetry.brakePressure.toFixed(1);
+      UI.brakePressBar.style.width = `${Math.min(100, (State.telemetry.brakePressure / 130) * 100)}%`;
+
+      if (State.faults.brakeLeak) {
+        UI.brakePressVal.className = 'font-tech text-2xl font-bold text-red-400 tracking-tight animate-pulse';
+        UI.brakePressBar.className = 'h-full bg-red-500 transition-all duration-200';
+        UI.brakeStatusLabel.textContent = 'FAULT: HYDRAULIC LEAK';
+        UI.brakeStatusLabel.className = 'font-tech text-base font-bold text-red-400 animate-pulse';
+        UI.brakeStatusBar.className = 'h-full bg-red-500 transition-all duration-200';
+        UI.brakeStatusBar.style.width = '10%';
+      } else if (State.telemetry.brakePedalActive) {
+        UI.brakePressVal.className = 'font-tech text-2xl font-bold text-indigo-300 tracking-tight';
+        UI.brakePressBar.className = 'h-full bg-indigo-500 transition-all duration-200';
+        UI.brakeStatusLabel.textContent = 'ON (BRAKING APPLIED)';
+        UI.brakeStatusLabel.className = 'font-tech text-base font-bold text-indigo-400';
+        UI.brakeStatusBar.className = 'h-full bg-indigo-500 transition-all duration-200';
+        UI.brakeStatusBar.style.width = '90%';
+      } else {
+        UI.brakePressVal.className = 'font-tech text-2xl font-bold text-white tracking-tight';
+        UI.brakePressBar.className = 'h-full bg-indigo-500 transition-all duration-200';
+        UI.brakeStatusLabel.textContent = 'OFF (STANDBY)';
+        UI.brakeStatusLabel.className = 'font-tech text-base font-bold text-slate-300';
+        UI.brakeStatusBar.className = 'h-full bg-slate-600 transition-all duration-200';
+        UI.brakeStatusBar.style.width = '25%';
+      }
+
+      const angleSign = State.telemetry.steeringAngle >= 0 ? '+' : '';
+      UI.steerAngleVal.textContent = `${angleSign}${State.telemetry.steeringAngle.toFixed(1)}°`;
+      const angleOffset = (State.telemetry.steeringAngle / 20) * 50;
+      if (angleOffset >= 0) {
+        UI.steerAngleBar.style.left = '50%';
+        UI.steerAngleBar.style.width = `${Math.min(50, angleOffset)}%`;
+      } else {
+        UI.steerAngleBar.style.left = `${50 + angleOffset}%`;
+        UI.steerAngleBar.style.width = `${Math.abs(angleOffset)}%`;
+      }
+
+      UI.steerTorqueVal.textContent = State.telemetry.columnTorque.toFixed(1);
+      UI.steerTorqueBar.style.width = `${Math.min(100, (State.telemetry.columnTorque / 6) * 100)}%`;
+      if (State.faults.steeringFailure) {
+        UI.steerTorqueVal.className = 'font-tech text-2xl font-bold text-red-400 tracking-tight animate-pulse';
+        UI.steerTorqueBar.className = 'h-full bg-red-500 transition-all duration-150';
+      } else {
+        UI.steerTorqueVal.className = 'font-tech text-2xl font-bold text-white tracking-tight';
+        UI.steerTorqueBar.className = 'h-full bg-sky-500 transition-all duration-150';
+      }
+
+
+      // 3. 3D HIGHWAY & VEHICLE KINEMATICS
+      const currentSpeedFactor = (State.telemetry.vehicleSpeed / 108.0) * 28.0;
+      
+      // Road texture scrolls backward seamlessly
+      roadTex.offset.y -= (currentSpeedFactor * delta) / roadLength * 16;
+
+      // Roadside Light Poles scroll backward and wrap around
+      lightPoles.forEach(pole => {
+        pole.position.z -= currentSpeedFactor * delta;
+        if (pole.position.z < -140) {
+          pole.position.z += 280;
+        }
+      });
+
+      // Car Wheels rotate forward around their X axis
+      const wheelRotSpeed = (currentSpeedFactor / 0.38) * delta;
+      wheels.forEach(w => {
+        w.rotation.x += wheelRotSpeed;
+      });
+
+      // Front Wheels pivot left/right with simulated steering angle
+      const targetSteerRad = THREE.MathUtils.degToRad(-State.telemetry.steeringAngle * 1.8);
+      frontWheelPivots.left.rotation.y = THREE.MathUtils.lerp(frontWheelPivots.left.rotation.y, targetSteerRad, 0.1);
+      frontWheelPivots.right.rotation.y = THREE.MathUtils.lerp(frontWheelPivots.right.rotation.y, targetSteerRad, 0.1);
+
+      // Chassis suspension subtle road vibration (stiffer in Track, softer in Comfort)
+      const shakeAmp = State.driveMode === 'track' ? 0.018 : 0.011;
+      carBodyGroup.position.y = Math.sin(simTime * 15) * shakeAmp;
+      carBodyGroup.rotation.z = Math.sin(simTime * 2.5) * 0.006;
+
+
+      // ===================================================================
+      // 4. 3D PARTICLE SYSTEMS ANIMATION (ENGINE STEAM & BRAKE MIST)
+      // ===================================================================
+      // Engine Steam / Heat Smoke
+      if (State.faults.engineOverheat) {
+        steamMat.opacity = Math.min(0.75, steamMat.opacity + delta * 2.0);
+        const pArr = steamParticles.geometry.attributes.position.array;
+        for (let i = 0; i < steamCount; i++) {
+          const v = steamVelocities[i];
+          pArr[i * 3] += v.vx * delta;
+          pArr[i * 3 + 1] += v.vy * delta;
+          pArr[i * 3 + 2] += (v.vz - currentSpeedFactor * 0.4) * delta;
+
+          // Respawn particle at hood vent
+          if (pArr[i * 3 + 1] > 2.8 || pArr[i * 3 + 2] < -1.8) {
+            pArr[i * 3] = (Math.random() - 0.5) * 0.8;
+            pArr[i * 3 + 1] = 0.8 + Math.random() * 0.2;
+            pArr[i * 3 + 2] = 0.9 + Math.random() * 0.6;
+          }
+        }
+        steamParticles.geometry.attributes.position.needsUpdate = true;
+      } else {
+        steamMat.opacity = Math.max(0.0, steamMat.opacity - delta * 3.0);
+      }
+
+      // Brake Hydraulic Mist / Droplets
+      if (State.faults.brakeLeak) {
+        mistMat.opacity = Math.min(0.8, mistMat.opacity + delta * 2.5);
+        const mArr = mistParticles.geometry.attributes.position.array;
+        for (let i = 0; i < mistCount; i++) {
+          const v = mistVelocities[i];
+          mArr[i * 3] += v.vx * delta;
+          mArr[i * 3 + 1] += v.vy * delta;
+          mArr[i * 3 + 2] += (v.vz - currentSpeedFactor * 0.5) * delta;
+
+          if (mArr[i * 3 + 2] < v.baseZ - 2.5 || mArr[i * 3 + 1] > 1.2) {
+            mArr[i * 3] = v.baseX + (Math.random() - 0.5) * 0.2;
+            mArr[i * 3 + 1] = 0.35 + (Math.random() - 0.5) * 0.2;
+            mArr[i * 3 + 2] = v.baseZ + (Math.random() - 0.5) * 0.2;
+          }
+        }
+        mistParticles.geometry.attributes.position.needsUpdate = true;
+      } else {
+        mistMat.opacity = Math.max(0.0, mistMat.opacity - delta * 3.0);
+      }
+
+
+      // ===================================================================
+      // 5. 3D COMPONENT FAULT PULSE (BRIGHT RED GLOW WHEN ACTIVE)
+      // ===================================================================
+      const pulseSpeed = 12.0;
+      const pulseVal = 0.5 + 0.5 * Math.sin(simTime * pulseSpeed);
+
+      // --- Engine Fault Glow ---
+      if (State.faults.engineOverheat) {
+        CarMaterials.engineMetal.emissive.setHex(0xff0022);
+        CarMaterials.engineMetal.emissiveIntensity = 2.0 + pulseVal * 2.5;
+        CarMaterials.engineWire.color.setHex(0xff2244);
+        CarMaterials.engineWire.opacity = 0.75 + pulseVal * 0.25;
+        enginePointLight.intensity = 2.5 + pulseVal * 3.0;
+      } else {
+        CarMaterials.engineMetal.emissive.setHex(0x002233);
+        CarMaterials.engineMetal.emissiveIntensity = 0.2;
+        CarMaterials.engineWire.color.setHex(0x38bdf8);
+        CarMaterials.engineWire.opacity = 0.45;
+        enginePointLight.intensity = 0.0;
+      }
+
+      // --- Brake Fault Glow ---
+      if (State.faults.brakeLeak) {
+        const brakeGlowIntensity = 2.5 + pulseVal * 2.0;
+        CarMaterials.brakeDisc.emissive.setHex(0xff1100);
+        CarMaterials.brakeDisc.emissiveIntensity = brakeGlowIntensity;
+        CarMaterials.brakeCaliper.emissive.setHex(0xff3300);
+        CarMaterials.brakeCaliper.emissiveIntensity = brakeGlowIntensity;
+        brakeLights.forEach(l => {
+          l.intensity = 1.5 + pulseVal * 2.2;
+        });
+      } else {
+        CarMaterials.brakeDisc.emissive.setHex(0x000000);
+        CarMaterials.brakeDisc.emissiveIntensity = 0.0;
+        CarMaterials.brakeCaliper.emissive.setHex(0x000000);
+        CarMaterials.brakeCaliper.emissiveIntensity = 0.0;
+        brakeLights.forEach(l => {
+          l.intensity = 0.0;
+        });
+      }
+
+      // --- Steering Fault Glow ---
+      if (State.faults.steeringFailure) {
+        CarMaterials.steeringMetal.emissive.setHex(0xff0044);
+        CarMaterials.steeringMetal.emissiveIntensity = 2.0 + pulseVal * 2.2;
+        CarMaterials.steeringWire.color.setHex(0xff0044);
+        CarMaterials.steeringWire.opacity = 0.8 + pulseVal * 0.2;
+        steeringPointLight.intensity = 2.0 + pulseVal * 2.5;
+      } else {
+        CarMaterials.steeringMetal.emissive.setHex(0x002233);
+        CarMaterials.steeringMetal.emissiveIntensity = 0.2;
+        CarMaterials.steeringWire.color.setHex(0x0284c7);
+        CarMaterials.steeringWire.opacity = 0.35;
+        steeringPointLight.intensity = 0.0;
+      }
+
+      // Smooth Camera Transitions
+      camera.position.lerp(targetCamPos, 0.05);
+      if (controls) {
+        controls.target.lerp(targetCamLook, 0.05);
+        controls.update();
+      }
+
+      // Render 3D Scene
+      renderer.render(scene, camera);
+    }
+
+    // Launch Render Loop
+    animate();
+
+    // Welcome CAN Bus Message
+    setTimeout(() => {
+      addLogMessage('AI_DIAG', 'Vehicle telematics online. Ready for fault injection tests.');
+    }, 600);
+  </script>
+</body>
+</html>
